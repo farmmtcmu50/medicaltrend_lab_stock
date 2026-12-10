@@ -585,3 +585,29 @@ test('manually added PR lines snapshot fresh stock in main and sub units without
  await wfPost('/api/receive',{item_id:single,quantity:2,lot:'SINGLE',expiry_date:'2030-12-31'},cookie);
  assert.equal((await tenantRequest('tenant-a',`/api/items/${single}/stock`,{cookie})).data.current_stock,'2 TANK');
 });
+
+test('only admins can complete PRs, preserving quantities and preventing further receiving or reopening',async()=>{
+ const cookie=await wfAuth(),staff=(await tenantRequest('tenant-a','/api/login',{method:'POST',body:{username:'wf-staff',password}})).cookie;
+ const vendor=await aDb.prepare('SELECT supplier_id,name FROM suppliers WHERE is_active=1 AND is_placeholder=0 LIMIT 1').first();
+ const item=(await tenantRequest('tenant-a','/api/items',{method:'POST',cookie,body:{reagent_name:'Complete PR item',machine:'Manual',supplier_id:vendor.supplier_id,main_unit:'BOX',has_sub_unit:0}})).data.item_id;
+ const make=async()=>tenantRequest('tenant-a','/api/purchase-requisitions',{method:'POST',cookie,body:{items:[{item_id:item,name:'Complete PR item',supplier:vendor.name,order_qty:2,unit:'BOX',source:'manual'}]}});
+ const pending=(await make()).data.pr_id;
+ assert.equal((await tenantRequest('tenant-a',`/api/purchase-requisitions/${pending}/complete`,{method:'PUT',cookie:staff,body:{}})).status,403);
+ assert.equal((await tenantRequest('tenant-a',`/api/purchase-requisitions/${pending}/complete`,{method:'PUT',cookie,body:{}})).status,200);
+ assert.equal((await tenantRequest('tenant-a',`/api/purchase-requisitions/${pending}/approve`,{method:'PUT',cookie,body:{}})).status,409);
+ const pr=(await make()).data.pr_id;
+ await tenantRequest('tenant-a',`/api/purchase-requisitions/${pr}/approve`,{method:'PUT',cookie,body:{}});
+ const line=await aDb.prepare('SELECT line_id FROM purchase_requisition_items WHERE pr_id=?').bind(pr).first();
+ const received=await wfPost('/api/receive',{item_id:item,pr_line_id:line.line_id,quantity:1,unit_mode:'main',lot:'CLOSE',expiry_date:'2030-12-31'},cookie);assert.equal(received.status,200);
+ const before=(await aDb.prepare("SELECT COUNT(*) n FROM stock_units WHERE item_id=? AND status='IN_STOCK'").bind(item).first()).n;
+ assert.equal((await tenantRequest('tenant-a',`/api/purchase-requisitions/${pr}/complete`,{method:'PUT',cookie,body:{}})).status,200);
+ const completed=await aDb.prepare('SELECT * FROM purchase_requisitions WHERE pr_id=?').bind(pr).first();assert.equal(completed.status,'COMPLETED');assert.equal(completed.completed_by,'admin');assert.ok(completed.completed_at);
+ assert.equal((await aDb.prepare("SELECT COUNT(*) n FROM stock_units WHERE item_id=? AND status='IN_STOCK'").bind(item).first()).n,before);
+ assert.equal((await tenantRequest('tenant-a',`/api/purchase-requisitions/${pr}/complete`,{method:'PUT',cookie,body:{}})).status,200);
+ assert.equal((await aDb.prepare("SELECT COUNT(*) n FROM audit_logs WHERE action='COMPLETE_PR' AND json_extract(details,'$.pr_id')=?").bind(pr).first()).n,1);
+ assert.equal((await wfPost('/api/receive',{item_id:item,pr_line_id:line.line_id,quantity:1,lot:'CLOSE',expiry_date:'2030-12-31'},cookie)).status,409);
+ assert.equal((await wfPost(`/api/operations/${received.data.operation_id}/reverse`,{reason:'try closed receipt'},cookie)).status,409);
+ assert.ok(!(await tenantRequest('tenant-a','/api/pr-receiving',{cookie})).data.rows.some(row=>row.line_id===line.line_id));
+ assert.ok((await tenantRequest('tenant-a','/api/dashboard?period=day',{cookie})).data.analytics.deliveries.some(row=>row.pr_id===pr));
+ assert.equal((await tenantRequest('tenant-a',`/api/purchase-requisitions/${pr}/unapprove`,{method:'PUT',cookie,body:{}})).status,409);
+});

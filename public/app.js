@@ -944,11 +944,12 @@ async function refreshPurchaseRequisitions() {
     ["total_value", "มูลค่า"], ["actions", "จัดการ"],
   ].filter(([key]) => canViewPrices() || !priceColumnKeys.has(key));
   renderTable($("#prRequestsTable"), columns, state.prRequests.map((row) => ({ ...row, suppliers: [...new Set((row.items || []).map(item => String(item.supplier || "").trim() || "ยังไม่ระบุ Supplier"))].join(", ") || "ยังไม่ระบุ Supplier", actions: row.pr_id })), {
-    status: (v) => `<span class="badge ${esc(v)}">${esc(v)}</span>`,
+    status: (v,row) => `<span class="badge ${esc(v)}" title="${v==='COMPLETED'?esc(`ปิดโดย ${row.completed_by||''} · ${formatDateTime(row.completed_at)}`):''}">${v==='COMPLETED'?'จบกระบวนการ':esc(v)}</span>`,
     total_value: money,
     actions: (_, row) => prRequestActions(row),
   }, (row) => row.status);
   $$("[data-approve-pr]").forEach((btn) => btn.addEventListener("click", () => approvePurchaseRequisition(btn.dataset.approvePr)));
+  $$("[data-complete-pr]").forEach(btn=>btn.addEventListener("click",()=>completePurchaseRequisition(btn.dataset.completePr,btn)));
   $$("[data-unapprove-pr]").forEach((btn) => btn.addEventListener("click", () => unapprovePurchaseRequisition(btn.dataset.unapprovePr)));
   $$("[data-receive-pr]").forEach(btn=>btn.addEventListener("click",()=>openPrReceiving(btn.dataset.receivePr)));
   $$("[data-print-pr]").forEach((btn) => btn.addEventListener("click", () => printSavedPurchaseRequisition(btn.dataset.printPr)));
@@ -966,7 +967,16 @@ function prRequestActions(row) {
   const print = isAdmin ? `<button data-print-pr="${esc(row.pr_id)}" type="button">พิมพ์</button>` : "";
   const edit = canEdit ? `<button data-edit-pr-request="${esc(row.pr_id)}" type="button">แก้ไข</button>` : "";
   const remove = canDelete ? `<button class="danger" data-delete-pr-request="${esc(row.pr_id)}" type="button">ลบ</button>` : "";
-  return `<div class="row-actions">${isAdmin ? approve + unapprove : ""}${receive}${print}${edit}${remove}</div>`;
+  const complete=isAdmin&&["PENDING","APPROVED"].includes(row.status)?`<button data-complete-pr="${esc(row.pr_id)}" type="button">จบกระบวนการ</button>`:"";
+  return `<div class="row-actions">${complete}${isAdmin ? approve + unapprove : ""}${receive}${print}${edit}${remove}</div>`;
+}
+
+async function completePurchaseRequisition(id,button){
+ const row=state.prRequests.find(pr=>pr.pr_id===id);if(!row)return;
+ const outstanding=(row.items||[]).filter(item=>Number(item.received_qty)<Number(item.order_qty)).length;
+ if(!(await confirmBox('จบกระบวนการใบ PR',`ยืนยันปิด ${row.pr_no} หรือไม่? ${outstanding?`ยังมี ${outstanding} รายการที่รับไม่ครบ ยอดค้างจะถูกปิดจากงานรอรับ`:''} หลังปิดจะไม่สามารถรับสินค้า แก้ไข หรือถอยอนุมัติได้ จำนวนสต๊อกจะไม่เปลี่ยน`)))return;
+ button.disabled=true;
+ try{await api(`/api/purchase-requisitions/${encodeURIComponent(id)}/complete`,{method:'PUT',body:{}});await refreshPurchaseRequisitions();await refreshReceiptLines($('#receiveForm').item_id.value);state.stockViewsDirty.add('dashboard');toast('จบกระบวนการใบ PR แล้ว');}catch(error){toast(error.message,true);}finally{button.disabled=false;}
 }
 
 function supplierPrGroups(rows,suppliers){
@@ -1142,7 +1152,7 @@ function printPrDocument(meta, rowsData) {
       <div><strong>แผนก:</strong> ${esc(meta.department || "")}</div>
       <div><strong>ผู้ขอซื้อ:</strong> ${esc(meta.requester || state.user?.username || "")}</div>
       <div><strong>ผู้อนุมัติ:</strong> ${esc(meta.approver || "")}</div>
-      <div><strong>สถานะ:</strong> ${esc(meta.status || "DRAFT")}</div>
+      <div><strong>สถานะ:</strong> ${esc(meta.status==='COMPLETED'?'จบกระบวนการ':meta.status || "DRAFT")}</div>
       <div><strong>อนุมัติโดย:</strong> ${esc(meta.approved_by || "")}</div>
       <div><strong>อนุมัติเมื่อ:</strong> ${esc(formatDateTime(meta.approved_at || ""))}</div>
     </section>

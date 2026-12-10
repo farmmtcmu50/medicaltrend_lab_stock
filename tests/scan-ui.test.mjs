@@ -275,3 +275,11 @@ test('inventory analytics host is under Executive Summary and absent from Dashbo
  assert.doesNotMatch(dashboard,/inventoryVisualBoard|executiveInventoryVisualBoard|LAB INVENTORY/);
  assert.match(executive,/executiveInventoryVisualBoard/);assert.match(executive,/LAB INVENTORY &amp; TURNOVER ANALYTICS/);
 });
+
+test('PR completion button is available only to admins on open documents',async()=>{
+ const {context}=await workflowContext();
+ assert.doesNotMatch(vm.runInContext("prRequestActions({pr_id:'P',status:'APPROVED'})",context),/data-complete-pr/);
+ vm.runInContext("state.user.role='admin'",context);
+ for(const status of ['PENDING','APPROVED'])assert.match(vm.runInContext(`prRequestActions({pr_id:'P',status:'${status}'})`,context),/data-complete-pr/);
+ const closed=vm.runInContext("prRequestActions({pr_id:'P',status:'COMPLETED'})",context);assert.doesNotMatch(closed,/data-complete-pr|data-receive-pr|data-approve-pr|data-unapprove-pr|data-delete-pr-request|data-edit-pr-request/);assert.match(closed,/data-print-pr/);
+});

@@ -170,6 +170,11 @@ export function stockWorkflow(env,user,helpers){
    if(original.reversed_by)throw fail('กลับรายการนี้แล้ว',409);
    const entries=(await query('SELECT * FROM stock_operation_units WHERE operation_id=?',id).all()).results;
    const batch=[guard(op.id,"EXISTS(SELECT 1 FROM stock_operations WHERE operation_id=? AND reversed_by='')",id)],parents=[];
+   if(original.pr_line_id){
+    const closed=await query("SELECT 1 found FROM purchase_requisition_items l JOIN purchase_requisitions p ON p.pr_id=l.pr_id WHERE l.line_id=? AND p.status='COMPLETED'",original.pr_line_id).first();
+    if(closed)throw fail('ใบ PR จบกระบวนการแล้ว ไม่สามารถกลับรายการรับของได้',409);
+    batch.push(guard(op.id,"NOT EXISTS(SELECT 1 FROM purchase_requisition_items l JOIN purchase_requisitions p ON p.pr_id=l.pr_id WHERE l.line_id=? AND p.status='COMPLETED')",original.pr_line_id));
+   }
    for(const entry of entries){
     const current=await query('SELECT * FROM stock_units WHERE barcode=?',entry.barcode).first();
     if(!current||current.last_operation!==id||current.status!==entry.after_status)throw fail('QR นี้มีรายการถัดไปแล้ว ไม่สามารถกลับย้อนหลังได้ ให้ตรวจนับและปรับยอดแทน',409);

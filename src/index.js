@@ -136,6 +136,7 @@ async function api(request, env) {
   if (method === "GET" && path === "/purchase-requisitions") return listPurchaseRequisitions(env, user);
   if (method === "POST" && path === "/purchase-requisitions/split") return splitPurchaseRequisitions(request, env, user);
   if (method === "POST" && path === "/purchase-requisitions") return createPurchaseRequisition(request, env, user);
+  if(method==='PUT'&&/^\/purchase-requisitions\/[^/]+\/complete$/.test(path)){await requireAdmin(user);return completePurchaseRequisition(env,user,path.split('/')[2]);}
   if (method === "PUT" && path.startsWith("/purchase-requisitions/") && !path.endsWith("/approve") && !path.endsWith("/unapprove")) return updatePurchaseRequisition(request, env, user, path.split("/")[2]);
   if (method === "DELETE" && path.startsWith("/purchase-requisitions/")) return deletePurchaseRequisition(env, user, path.split("/")[2]);
   if (method === "GET" && path === "/settings") return getSettings(env);
@@ -561,15 +562,30 @@ async function splitPurchaseRequisitions(request,env,user){
  return json(response);
 }
 
+async function completePurchaseRequisition(env,admin,prId){
+ const pr=await env.DB.prepare('SELECT * FROM purchase_requisitions WHERE pr_id=?').bind(prId).first();
+ if(!pr)throw httpError('ไม่พบใบ PR',404);
+ if(pr.status==='COMPLETED')return json({ok:true,already_completed:true});
+ if(!['PENDING','APPROVED'].includes(pr.status))throw httpError('สถานะใบ PR ไม่รองรับการจบกระบวนการ',409);
+ const stamp=now(),auditId=nextId('AUD');
+ const results=await env.DB.batch([
+  env.DB.prepare("UPDATE purchase_requisitions SET status='COMPLETED',completed_by=?,completed_at=?,updated_at=? WHERE pr_id=? AND status=?").bind(admin.username,stamp,stamp,prId,pr.status),
+  env.DB.prepare("INSERT INTO audit_logs(audit_id,timestamp,username,action,target_type,target_id,result,details) SELECT ?,?,?,'COMPLETE_PR','purchase_requisition',pr_no,'SUCCESS',json_object('pr_id',pr_id,'previous_status',?,'outstanding_lines',(SELECT COUNT(*) FROM purchase_requisition_items WHERE pr_id=? AND received_qty<order_qty)) FROM purchase_requisitions WHERE pr_id=? AND completed_by=? AND completed_at=? AND changes()=1").bind(auditId,stamp,admin.username,pr.status,prId,prId,admin.username,stamp)
+ ]);
+ if(!results[0].meta.changes)throw httpError('สถานะใบ PR เปลี่ยนแล้ว กรุณารีเฟรช',409);
+ return json({ok:true});
+}
+
 async function approvePurchaseRequisition(request, env, admin, prId) {
   const pr = await env.DB.prepare("SELECT * FROM purchase_requisitions WHERE pr_id = ?").bind(prId).first();
   if (!pr) throw httpError("ไม่พบใบ PR", 404);
-  if (pr.status === "APPROVED") throw httpError("ใบ PR นี้อนุมัติแล้ว", 409);
+  if (pr.status !== "PENDING") throw httpError("อนุมัติได้เฉพาะใบ PR ที่รออนุมัติ", 409);
   await readBody(request);
   const approver = admin.username;
-  await env.DB.prepare(
-    "UPDATE purchase_requisitions SET status = 'APPROVED', approver = ?, approved_by = ?, approved_at = ?, updated_at = ? WHERE pr_id = ?"
+  const changed=await env.DB.prepare(
+    "UPDATE purchase_requisitions SET status = 'APPROVED', approver = ?, approved_by = ?, approved_at = ?, updated_at = ? WHERE pr_id = ? AND status='PENDING'"
   ).bind(approver, admin.username, now(), now(), prId).run();
+  if(!changed.meta.changes)throw httpError("สถานะใบ PR เปลี่ยนแล้ว กรุณารีเฟรช",409);
   await logAudit(env, admin.username, "APPROVE_PR", "purchase_requisition", pr.pr_no, "SUCCESS", { pr_id: prId, approver });
   return json({ ok: true });
 }
@@ -582,7 +598,7 @@ async function unapprovePurchaseRequisition(request, env, admin, prId) {
   if (pr.status !== "APPROVED") throw httpError("ถอยอนุมัติได้เฉพาะใบ PR ที่อนุมัติแล้วเท่านั้น", 409);
   await readBody(request);
   const changed = await env.DB.prepare(
-    "UPDATE purchase_requisitions SET status = 'PENDING', approver = '', approved_by = '', approved_at = NULL, updated_at = ? WHERE pr_id = ? AND NOT EXISTS (SELECT 1 FROM stock_operations o JOIN purchase_requisition_items l ON l.line_id=o.pr_line_id WHERE l.pr_id=purchase_requisitions.pr_id)"
+    "UPDATE purchase_requisitions SET status = 'PENDING', approver = '', approved_by = '', approved_at = NULL, updated_at = ? WHERE pr_id = ? AND status='APPROVED' AND NOT EXISTS (SELECT 1 FROM stock_operations o JOIN purchase_requisition_items l ON l.line_id=o.pr_line_id WHERE l.pr_id=purchase_requisitions.pr_id)"
   ).bind(now(), prId).run();
   if (!changed.meta.changes) throw httpError("ใบ PR มีรายการรับของระหว่างทำงาน กรุณารีเฟรช",409);
   await logAudit(env, admin.username, "UNAPPROVE_PR", "purchase_requisition", pr.pr_no, "SUCCESS", { pr_id: prId, previous_approved_by: pr.approved_by, previous_approved_at: pr.approved_at });
