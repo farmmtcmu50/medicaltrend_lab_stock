@@ -935,3 +935,6 @@ th[data-key="select"] { width:44px; min-width:44px; }
 .executive-subnav .subnav-btn[aria-pressed="false"] { background:#fff; color:var(--text); }
 @media(min-width:1100px) { #executiveCapital .executive-kpis,#executiveReadiness .executive-kpis,#executiveProcurement .executive-kpis { grid-template-columns:repeat(4,minmax(0,1fr)); } }
 .badge.COMPLETED { background:#e2e8f0; color:#334155; }
+.badge.PO_ISSUED { background:#dbeafe;color:#1e40af; }
+.badge.PARTIALLY_RECEIVED { background:#fff0c2;color:#92400e; }
+.badge.RECEIVED { background:#ddf7ed;color:#087f5b; }

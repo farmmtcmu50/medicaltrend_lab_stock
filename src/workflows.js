@@ -1,3 +1,4 @@
+import { receiptStageSql } from './procurement.js';
 // Stock changes, their exact QR membership, audit and replay response commit together.
 const timestamp = () => new Date().toISOString();
 const uid = (prefix) => `${prefix}-${crypto.randomUUID()}`;
@@ -120,7 +121,7 @@ export function stockWorkflow(env,user,helpers){
    const note=String(body.note||''), rows=newUnits(op,item,total,lot,expiry,note),batch=[];let prQty=0;
    if(body.pr_line_id){
     const line=await query(`SELECT l.*,p.status FROM purchase_requisition_items l JOIN purchase_requisitions p ON p.pr_id=l.pr_id WHERE l.line_id=?`,body.pr_line_id).first();
-    if(!line||line.status!=='APPROVED')throw fail('ต้องรับจากใบ PR ที่อนุมัติแล้ว',409);
+    if(!line||!['PO_ISSUED','PARTIALLY_RECEIVED'].includes(line.status)||!await query('SELECT 1 found FROM pr_purchase_orders WHERE pr_id=?',line.pr_id).first())throw fail('ต้องออก PO พร้อมไฟล์หรือ Link ก่อนรับสินค้า',409);
     if(line.item_id&&line.item_id!==item.item_id)throw fail('สินค้าไม่ตรงกับรายการ PR');
     if(line.supplier_id||String(line.supplier||'').trim()){
      const vendor=await query('SELECT supplier_id FROM suppliers WHERE ((? IS NOT NULL AND supplier_id=?) OR (? IS NULL AND name=? COLLATE NOCASE)) AND is_placeholder=0',line.supplier_id||null,line.supplier_id||null,line.supplier_id||null,String(line.supplier||'').trim()).first();
@@ -131,9 +132,10 @@ export function stockWorkflow(env,user,helpers){
     if(!orderFactor)throw fail('หน่วยใน PR ไม่ตรงกับสินค้า กรุณาตรวจหน่วยก่อนรับ');
     prQty=total/orderFactor;
     if(prQty>Number(line.order_qty)-Number(line.received_qty)+1e-9)throw fail('จำนวนรับเกินยอดค้างรับใน PR',409);
-    batch.push(guard(op.id,`EXISTS(SELECT 1 FROM purchase_requisition_items l JOIN purchase_requisitions p ON p.pr_id=l.pr_id WHERE l.line_id=? AND p.status='APPROVED' AND l.received_qty=? AND l.order_qty=? AND l.unit=? AND l.item_id=?)`,line.line_id,line.received_qty,line.order_qty,line.unit,line.item_id));
+    batch.push(guard(op.id,`EXISTS(SELECT 1 FROM purchase_requisition_items l JOIN purchase_requisitions p ON p.pr_id=l.pr_id WHERE l.line_id=? AND p.status IN ('PO_ISSUED','PARTIALLY_RECEIVED') AND EXISTS(SELECT 1 FROM pr_purchase_orders po WHERE po.pr_id=p.pr_id) AND l.received_qty=? AND l.order_qty=? AND l.unit=? AND l.item_id=?)`,line.line_id,line.received_qty,line.order_qty,line.unit,line.item_id));
     batch.push(query("UPDATE purchase_requisition_items SET received_qty=received_qty+?,item_id=CASE WHEN item_id='' THEN ? ELSE item_id END WHERE line_id=?",prQty,item.item_id,line.line_id));
    }
+   if(body.pr_line_id)batch.push(query(`UPDATE purchase_requisitions SET status=${receiptStageSql},updated_at=? WHERE pr_id=(SELECT pr_id FROM purchase_requisition_items WHERE line_id=?)`,timestamp(),body.pr_line_id));
    const printed=[];
    if(hasSub&&body.sticker_mode==='main'){
     for(let offset=0;offset<rows.length;offset+=factor){const group=rows.slice(offset,offset+factor),code=uid('BOX');group.forEach(row=>row.parent_barcode=code);
@@ -184,7 +186,7 @@ export function stockWorkflow(env,user,helpers){
     batch.push(remember(op.id,current,status),query('UPDATE stock_units SET status=?,used_at=?,used_by=?,note=?,last_operation=? WHERE barcode=?',status,before?.used_at||null,before?.used_by||'',before?.note||why,op.id,entry.barcode));
    }
    batch.push(...packageUpdates(parents),query('UPDATE stock_operations SET reversed_by=? WHERE operation_id=?',op.id,id));
-   if(original.pr_line_id)batch.push(query('UPDATE purchase_requisition_items SET received_qty=received_qty-? WHERE line_id=?',original.pr_quantity,original.pr_line_id));
+   if(original.pr_line_id){batch.push(query('UPDATE purchase_requisition_items SET received_qty=received_qty-? WHERE line_id=?',original.pr_quantity,original.pr_line_id));batch.push(query(`UPDATE purchase_requisitions SET status=${receiptStageSql},updated_at=? WHERE pr_id=(SELECT pr_id FROM purchase_requisition_items WHERE line_id=?) AND EXISTS(SELECT 1 FROM pr_purchase_orders po WHERE po.pr_id=purchase_requisitions.pr_id)`,timestamp(),original.pr_line_id));}
    const item=await query('SELECT * FROM items WHERE item_id=?',original.item_id).first();
    if(item)batch.push(movement(op.id,'REVERSAL_'+original.kind,item,'',entries.length,why,entries.map(e=>e.barcode)));
    return commit(op,body,batch,{reversed_operation:id},{itemId:original.item_id,reason:why,reverses:id});

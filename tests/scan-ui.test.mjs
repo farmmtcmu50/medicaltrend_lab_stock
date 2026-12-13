@@ -280,6 +280,17 @@ test('PR completion button is available only to admins on open documents',async(
  const {context}=await workflowContext();
  assert.doesNotMatch(vm.runInContext("prRequestActions({pr_id:'P',status:'APPROVED'})",context),/data-complete-pr/);
  vm.runInContext("state.user.role='admin'",context);
- for(const status of ['PENDING','APPROVED'])assert.match(vm.runInContext(`prRequestActions({pr_id:'P',status:'${status}'})`,context),/data-complete-pr/);
+ for(const status of ['RECEIVED'])assert.match(vm.runInContext(`prRequestActions({pr_id:'P',status:'${status}'})`,context),/data-complete-pr/);
  const closed=vm.runInContext("prRequestActions({pr_id:'P',status:'COMPLETED'})",context);assert.doesNotMatch(closed,/data-complete-pr|data-receive-pr|data-approve-pr|data-unapprove-pr|data-delete-pr-request|data-edit-pr-request/);assert.match(closed,/data-print-pr/);
+});
+
+test('PR actions follow approval, PO, receiving and completion stages',async()=>{
+ const {context}=await workflowContext();vm.runInContext("state.user.role='admin'",context);
+ const actions=status=>vm.runInContext(`prRequestActions({pr_id:'P',status:'${status}'})`,context);
+ assert.match(actions('PENDING'),/data-approve-pr/);assert.doesNotMatch(actions('PENDING'),/data-complete-pr|data-receive-pr|data-issue-po/);
+ assert.match(actions('APPROVED'),/data-issue-po/);assert.doesNotMatch(actions('APPROVED'),/data-receive-pr|data-complete-pr/);
+ for(const stage of ['PO_ISSUED','PARTIALLY_RECEIVED']){assert.match(actions(stage),/data-receive-pr/);assert.doesNotMatch(actions(stage),/data-complete-pr/);}
+ assert.match(actions('RECEIVED'),/data-complete-pr/);assert.doesNotMatch(actions('RECEIVED'),/data-receive-pr/);
+ vm.runInContext("state.user.role='staff'",context);assert.doesNotMatch(actions('APPROVED'),/data-issue-po/);assert.doesNotMatch(actions('RECEIVED'),/data-complete-pr/);
+ assert.doesNotMatch(vm.runInContext("poReference({pr_id:'P',po_link:'javascript:alert(1)'})",context),/javascript:/);
 });

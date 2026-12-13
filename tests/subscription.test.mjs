@@ -132,7 +132,11 @@ test('optional sub units preserve single-unit stock, conversion, backups and his
 
 let workflowItem,receiptOperation,receiptBarcode,workflowPrLine,workflowCookie;
 async function wfAuth(){if(!workflowCookie)workflowCookie=(await tenantRequest('tenant-a','/api/login',{method:'POST',body:{username:'admin',password}})).cookie;return workflowCookie;}
-async function wfPost(path,body={},cookie){return tenantRequest('tenant-a',path,{method:'POST',cookie:cookie||await wfAuth(),body:{request_id:randomUUID(),...body}});}
+async function wfPost(path,body={},cookie){
+ // Existing receipt fixtures now explicitly acquire PO evidence before receiving.
+ if(path==='/api/receive'&&body.pr_line_id){const pr=await aDb.prepare('SELECT p.pr_id,p.status FROM purchase_requisitions p JOIN purchase_requisition_items l ON l.pr_id=p.pr_id WHERE l.line_id=?').bind(body.pr_line_id).first();if(pr?.status==='APPROVED')await tenantRequest('tenant-a',`/api/purchase-requisitions/${pr.pr_id}/po`,{method:'PUT',cookie:await wfAuth(),body:{link:'https://example.com/fixture-po.pdf',issued_date:new Date().toISOString().slice(0,10)}});}
+ return tenantRequest('tenant-a',path,{method:'POST',cookie:cookie||await wfAuth(),body:{request_id:randomUUID(),...body}});
+}
 test('stock operations commit once across parallel retries and reject reused payloads',async()=>{
  const cookie=await wfAuth();
  workflowItem=(await tenantRequest('tenant-a','/api/items',{method:'POST',cookie,body:{supplier_id:'test-supplier',reagent_name:'Workflow reagent',main_unit:'กล่อง',has_sub_unit:1,sub_unit:'ขวด',sub_per_main:5,main_unit_price:500}})).data.item_id;
@@ -233,7 +237,7 @@ test('concurrent count approval commits once, unchanged counts are reversible an
 
 test('dashboard aggregates analytics, enforces delivery date permissions and preserves terms in backup',async()=>{
  const cookie=await wfAuth(),today=new Date().toISOString().slice(0,10);
- const pr=(await aDb.prepare('SELECT pr_id FROM purchase_requisitions WHERE status=? LIMIT 1').bind('APPROVED').first()).pr_id;
+ const pr=(await aDb.prepare("SELECT pr_id FROM purchase_requisitions WHERE approved_at IS NOT NULL LIMIT 1").first()).pr_id;
  const save=await tenantRequest('tenant-a','/api/dashboard/delivery',{method:'PUT',cookie,body:{pr_id:pr,issued_date:today,expected_date:today}});assert.equal(save.status,200,JSON.stringify(save.data));
  const dashboard=await tenantRequest('tenant-a','/api/dashboard?period=day',{cookie});assert.equal(dashboard.status,200,JSON.stringify(dashboard.data));assert.equal(dashboard.data.analytics.range.days,1);assert.ok(Array.isArray(dashboard.data.analytics.inventory));assert.ok(dashboard.data.analytics.deliveries.some(r=>r.pr_id===pr&&r.eligible));
  const staff=(await tenantRequest('tenant-a','/api/login',{method:'POST',body:{username:'wf-staff',password}})).cookie;
@@ -514,7 +518,7 @@ test('full backups round-trip 21,000 stock rows; invalid backups leave the datab
  const {restoreInserts}=await import('../src/backup.js');
  const rows=Array.from({length:21000},(_,i)=>({barcode:`BACKUP-LARGE-${i}`,item_id:'shared-id',reagent_name:'Backup test',lot:'BULK',expiry_date:'2030-12-31',received_at:time,sub_unit:'ขวด',status:'IN_STOCK'}));
  await aDb.batch(await restoreInserts({DB:aDb},{stock_units:rows}));
- const backup=await tenantRequest('tenant-a','/api/backup',{cookie});assert.equal(backup.status,200);assert.equal(backup.data.version,2);assert.ok(backup.data.counts.stock_units>=21000);assert.ok(Array.isArray(backup.data.tables.pr_split_requests));
+ const backup=await tenantRequest('tenant-a','/api/backup',{cookie});assert.equal(backup.status,200);assert.equal(backup.data.version,3);assert.ok(backup.data.counts.stock_units>=21000);assert.ok(Array.isArray(backup.data.tables.pr_split_requests));
  const staff=(await tenantRequest('tenant-a','/api/login',{method:'POST',body:{username:'wf-staff',password}})).cookie;
  assert.equal((await tenantRequest('tenant-a','/api/backup',{cookie:staff})).status,403);
  for(const alter of [data=>delete data.tables.stock_units,data=>data.counts.items++,data=>data.tables.items[0]['invalid_column']=1]){
@@ -593,12 +597,14 @@ test('only admins can complete PRs, preserving quantities and preventing further
  const make=async()=>tenantRequest('tenant-a','/api/purchase-requisitions',{method:'POST',cookie,body:{items:[{item_id:item,name:'Complete PR item',supplier:vendor.name,order_qty:2,unit:'BOX',source:'manual'}]}});
  const pending=(await make()).data.pr_id;
  assert.equal((await tenantRequest('tenant-a',`/api/purchase-requisitions/${pending}/complete`,{method:'PUT',cookie:staff,body:{}})).status,403);
- assert.equal((await tenantRequest('tenant-a',`/api/purchase-requisitions/${pending}/complete`,{method:'PUT',cookie,body:{}})).status,200);
- assert.equal((await tenantRequest('tenant-a',`/api/purchase-requisitions/${pending}/approve`,{method:'PUT',cookie,body:{}})).status,409);
+ assert.equal((await tenantRequest('tenant-a',`/api/purchase-requisitions/${pending}/complete`,{method:'PUT',cookie,body:{}})).status,409);
+ assert.equal((await tenantRequest('tenant-a',`/api/purchase-requisitions/${pending}/approve`,{method:'PUT',cookie,body:{}})).status,200);
  const pr=(await make()).data.pr_id;
  await tenantRequest('tenant-a',`/api/purchase-requisitions/${pr}/approve`,{method:'PUT',cookie,body:{}});
  const line=await aDb.prepare('SELECT line_id FROM purchase_requisition_items WHERE pr_id=?').bind(pr).first();
  const received=await wfPost('/api/receive',{item_id:item,pr_line_id:line.line_id,quantity:1,unit_mode:'main',lot:'CLOSE',expiry_date:'2030-12-31'},cookie);assert.equal(received.status,200);
+ assert.equal((await tenantRequest('tenant-a',`/api/purchase-requisitions/${pr}/complete`,{method:'PUT',cookie,body:{}})).status,409);
+ assert.equal((await wfPost('/api/receive',{item_id:item,pr_line_id:line.line_id,quantity:1,lot:'CLOSE-REST',expiry_date:'2030-12-31'},cookie)).status,200);
  const before=(await aDb.prepare("SELECT COUNT(*) n FROM stock_units WHERE item_id=? AND status='IN_STOCK'").bind(item).first()).n;
  assert.equal((await tenantRequest('tenant-a',`/api/purchase-requisitions/${pr}/complete`,{method:'PUT',cookie,body:{}})).status,200);
  const completed=await aDb.prepare('SELECT * FROM purchase_requisitions WHERE pr_id=?').bind(pr).first();assert.equal(completed.status,'COMPLETED');assert.equal(completed.completed_by,'admin');assert.ok(completed.completed_at);
@@ -610,4 +616,50 @@ test('only admins can complete PRs, preserving quantities and preventing further
  assert.ok(!(await tenantRequest('tenant-a','/api/pr-receiving',{cookie})).data.rows.some(row=>row.line_id===line.line_id));
  assert.ok((await tenantRequest('tenant-a','/api/dashboard?period=day',{cookie})).data.analytics.deliveries.some(row=>row.pr_id===pr));
  assert.equal((await tenantRequest('tenant-a',`/api/purchase-requisitions/${pr}/unapprove`,{method:'PUT',cookie,body:{}})).status,409);
+});
+
+test('PO evidence gates receiving, partial deliveries create Back Orders and closing requires full delivery',async()=>{
+ const cookie=await wfAuth(),staff=(await tenantRequest('tenant-a','/api/login',{method:'POST',body:{username:'wf-staff',password}})).cookie,call=(path,body={},method='PUT',as=cookie)=>tenantRequest('tenant-a',path,{method,cookie:as,body});
+ const vendor=await aDb.prepare('SELECT supplier_id,name FROM suppliers WHERE is_active=1 AND is_placeholder=0 LIMIT 1').first();
+ const item=(await call('/api/items',{reagent_name:'PO staged product',machine:'Manual',supplier_id:vendor.supplier_id,main_unit:'BOX',has_sub_unit:0},'POST')).data.item_id;
+ const pr=(await call('/api/purchase-requisitions',{items:[{item_id:item,name:'PO staged product A',supplier:vendor.name,order_qty:4,unit:'BOX',unit_price:50},{item_id:item,name:'PO staged product B',supplier:vendor.name,order_qty:3,unit:'BOX',unit_price:50}]},'POST')).data.pr_id;
+ const lines=(await aDb.prepare('SELECT * FROM purchase_requisition_items WHERE pr_id=? ORDER BY rowid').bind(pr).all()).results;
+ const today=new Date().toISOString().slice(0,10),po={po_no:'PO-STAGES',issued_date:today,expected_date:today,link:'https://example.com/po-stages.pdf'};
+ assert.equal((await call(`/api/purchase-requisitions/${pr}/po`,po)).status,409);
+ await call(`/api/purchase-requisitions/${pr}/approve`);
+ const receipt={request_id:randomUUID(),item_id:item,pr_line_id:lines[0].line_id,quantity:2,unit_mode:'main',lot:'PO-PARTIAL',expiry_date:'2030-12-31'};
+ assert.equal((await call('/api/receive',receipt,'POST')).status,409);
+ assert.equal((await call(`/api/purchase-requisitions/${pr}/po`,po,'PUT',staff)).status,403);
+ assert.equal((await call(`/api/purchase-requisitions/${pr}/po`,{issued_date:today})).status,400);
+ assert.equal((await call(`/api/purchase-requisitions/${pr}/po`,{...po,link:'javascript:alert(1)'})).status,400);
+ const file=Buffer.from('%PDF-1.4\nTest PO document\n%%EOF').toString('base64');
+ assert.equal((await call(`/api/purchase-requisitions/${pr}/po`,{...po,file_base64:file,file_name:'vendor-po.pdf',file_type:'image/png'})).status,400);
+ assert.equal((await call(`/api/purchase-requisitions/${pr}/po`,{...po,file_base64:file,file_name:'vendor-po.pdf',file_type:'application/pdf'})).status,200);
+ const getStage=async()=>(await aDb.prepare('SELECT status FROM purchase_requisitions WHERE pr_id=?').bind(pr).first()).status;
+ assert.equal(await getStage(),'PO_ISSUED');
+ const pdf=await mf.dispatchFetch(`https://tenant-a.example/api/purchase-requisitions/${pr}/po-file`,{headers:{cookie}});assert.equal(pdf.status,200);assert.match(await pdf.text(),/^%PDF-/);assert.match(pdf.headers.get('content-disposition'),/attachment/);
+ assert.equal((await tenantRequest('tenant-a',`/api/purchase-requisitions/${pr}/po-file`,{cookie:staff})).status,403);
+ const list=await tenantRequest('tenant-a','/api/purchase-requisitions',{cookie});assert.equal(list.data.rows.find(row=>row.pr_id===pr).po_no,'PO-STAGES');assert.ok(!JSON.stringify(list.data).includes(file));
+ const first=await call('/api/receive',{...receipt,request_id:randomUUID()},'POST');assert.equal(first.status,200,JSON.stringify(first.data));assert.equal(await getStage(),'PARTIALLY_RECEIVED');
+ const report=await tenantRequest('tenant-a','/api/reports/back-orders?q=PO-STAGES',{cookie});assert.equal(report.data.rows.length,2);assert.equal(report.data.rows.find(row=>row.line_id===lines[0].line_id).remaining_qty,2);assert.equal(report.data.rows.find(row=>row.line_id===lines[1].line_id).remaining_qty,3);
+ const publicReport=await tenantRequest('tenant-a','/api/reports/back-orders?q=PO-STAGES',{cookie:staff});assert.equal(publicReport.data.rows.length,0);assert.ok(publicReport.data.rows.every(row=>!('unit_price' in row)&&!('outstanding_value' in row)));
+ assert.equal((await call(`/api/purchase-requisitions/${pr}/complete`)).status,409);
+ await aDb.prepare("UPDATE purchase_requisitions SET status='RECEIVED' WHERE pr_id=?").bind(pr).run();
+ assert.equal((await call(`/api/purchase-requisitions/${pr}/complete`)).status,409);
+ await aDb.prepare("UPDATE purchase_requisitions SET status='PARTIALLY_RECEIVED' WHERE pr_id=?").bind(pr).run();
+ assert.equal((await call('/api/receive',{...receipt,request_id:randomUUID(),quantity:3},'POST')).status,409);
+ assert.equal((await call('/api/receive',{...receipt,request_id:randomUUID(),quantity:2},'POST')).status,200);
+ const last=await call('/api/receive',{...receipt,request_id:randomUUID(),pr_line_id:lines[1].line_id,quantity:3},'POST');assert.equal(last.status,200);assert.equal(await getStage(),'RECEIVED');
+ assert.equal((await tenantRequest('tenant-a','/api/reports/back-orders?q=PO-STAGES',{cookie})).data.rows.length,0);
+ assert.equal((await wfPost(`/api/operations/${last.data.operation_id}/reverse`,{reason:'wrong vendor shipment'},cookie)).status,200);assert.equal(await getStage(),'PARTIALLY_RECEIVED');assert.equal((await call(`/api/purchase-requisitions/${pr}/complete`)).status,409);
+ assert.equal((await call('/api/receive',{...receipt,request_id:randomUUID(),pr_line_id:lines[1].line_id,quantity:3},'POST')).status,200);
+ assert.equal((await call(`/api/purchase-requisitions/${pr}/complete`)).status,200);assert.equal(await getStage(),'COMPLETED');
+ const owned=(await call('/api/purchase-requisitions',{items:[{item_id:item,name:'Staff Back Order',supplier:vendor.name,order_qty:2,unit:'BOX'}]},'POST',staff)).data.pr_id;
+ await call(`/api/purchase-requisitions/${owned}/approve`);await call(`/api/purchase-requisitions/${owned}/po`,{...po,po_no:'STAFF-BO'});
+ const ownedLine=await aDb.prepare('SELECT line_id FROM purchase_requisition_items WHERE pr_id=?').bind(owned).first();
+ assert.equal((await wfPost('/api/receive',{item_id:item,pr_line_id:ownedLine.line_id,quantity:1,lot:'STAFF-BO',expiry_date:'2030-12-31'},staff)).status,200);
+ const staffBo=await tenantRequest('tenant-a','/api/reports/back-orders?q=STAFF-BO',{cookie:staff});assert.equal(staffBo.data.rows.length,1);assert.ok(!('unit_price' in staffBo.data.rows[0]));assert.ok(!('outstanding_value' in staffBo.data.rows[0]));
+ const backup=await tenantRequest('tenant-a','/api/backup',{cookie});assert.ok(backup.data.tables.pr_purchase_orders.some(row=>row.pr_id===pr&&row.file_base64===file));
+ assert.equal((await call('/api/restore',{...backup.data,return_safety_backup:false},'POST')).status,200);
+ assert.equal((await aDb.prepare('SELECT file_base64 FROM pr_purchase_orders WHERE pr_id=?').bind(pr).first()).file_base64,file);
 });

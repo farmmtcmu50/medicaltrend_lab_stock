@@ -1,3 +1,4 @@
+import { issuePurchaseOrder, purchaseOrderFile, backOrders } from './procurement.js';
 import { executiveSummary } from './executive.js';
 import { exportWorkbook } from './export-xlsx.js';
 import { snapshot, validateBackup, restoreInserts } from './backup.js';
@@ -72,12 +73,15 @@ async function api(request, env) {
     throw httpError('Method not allowed',405);
   }
   if(method==='GET'&&path==='/reports/executive'){await requireAdmin(user);return json(await executiveSummary(env,url.searchParams),200,{"cache-control":"no-store"});}
+  if(method==='PUT'&&/^\/purchase-requisitions\/[^/]+\/po$/.test(path))return json(await issuePurchaseOrder(request,env,user,readBody));
+  if(method==='GET'&&/^\/purchase-requisitions\/[^/]+\/po-file$/.test(path))return purchaseOrderFile(env,user,decodeURIComponent(path.split('/')[2]));
+  if(method==='GET'&&path==='/reports/back-orders')return json(await backOrders(env,user,url.searchParams),200,{'cache-control':'no-store'});
   const flow = workflows(env,user);
   if (method === "GET" && path === "/operations/status") return json(await flow.status(request));
   if (method === "GET" && /^\/operations\/[^/]+\/units$/.test(path)) return json(await flow.details(path.split('/')[2]));
   if (method === "GET" && path === "/operations") return json(await flow.history(request));
   if (method === "POST" && /^\/operations\/[^/]+\/reverse$/.test(path)) return json(await flow.reverse(await readBody(request),path.split('/')[2]));
-  if (method === "GET" && path === "/pr-receiving") return json({ok:true,rows:(await env.DB.prepare("SELECT l.line_id,l.item_id,l.item_name,l.unit,l.order_qty,l.received_qty,p.pr_no,p.pr_id FROM purchase_requisition_items l JOIN purchase_requisitions p ON p.pr_id=l.pr_id WHERE p.status='APPROVED' AND l.received_qty<l.order_qty ORDER BY p.created_at DESC LIMIT 500").all()).results});
+  if (method === "GET" && path === "/pr-receiving") return json({ok:true,rows:(await env.DB.prepare("SELECT l.line_id,l.item_id,l.item_name,l.unit,l.order_qty,l.received_qty,p.pr_no,p.pr_id FROM purchase_requisition_items l JOIN purchase_requisitions p ON p.pr_id=l.pr_id WHERE p.status IN ('PO_ISSUED','PARTIALLY_RECEIVED') AND EXISTS(SELECT 1 FROM pr_purchase_orders po WHERE po.pr_id=p.pr_id) AND l.received_qty<l.order_qty-0.000000001 ORDER BY p.created_at DESC LIMIT 500").all()).results});
   if (method === "GET" && path === "/stock-counts") return json(await flow.counts());
   if(method==='GET'&&path==='/item-lots')return json(await flow.itemLots(url.searchParams));
   if(method==='GET'&&path==='/item-lots/units')return json(await flow.lotUnits(url.searchParams));
@@ -101,7 +105,7 @@ async function api(request, env) {
     const body=await readBody(request);
     const valid=d=>/^\d{4}-\d{2}-\d{2}$/.test(d||'')&&!isNaN(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;
     if(!valid(body.issued_date)||!valid(body.expected_date)||body.expected_date<body.issued_date||body.issued_date>dateOnly(new Date()))throw httpError('วันออก PO / วันนัดส่งไม่ถูกต้อง',400);
-    const pr=await env.DB.prepare("SELECT pr_id FROM purchase_requisitions WHERE pr_id=? AND status='APPROVED'").bind(body.pr_id||'').first();
+    const pr=await env.DB.prepare("SELECT pr_id FROM purchase_requisitions WHERE pr_id=? AND status IN ('APPROVED','PO_ISSUED','PARTIALLY_RECEIVED','RECEIVED')").bind(body.pr_id||'').first();
     if(!pr)throw httpError('ไม่พบเอกสารที่อนุมัติ',404);
     await env.DB.prepare('INSERT INTO pr_delivery_terms(pr_id,issued_date,expected_date,updated_by,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(pr_id) DO UPDATE SET issued_date=excluded.issued_date,expected_date=excluded.expected_date,updated_by=excluded.updated_by,updated_at=excluded.updated_at').bind(body.pr_id,body.issued_date,body.expected_date,user.username,now()).run();
     await logAudit(env,user.username,'DELIVERY_TERMS','pr',body.pr_id,'SUCCESS',body);
@@ -466,8 +470,8 @@ async function movementReport(request, env, user) {
 
 async function listPurchaseRequisitions(env, user) {
   const query = canViewPrices(user)
-    ? "SELECT p.*,EXISTS(SELECT 1 FROM stock_operations o JOIN purchase_requisition_items l ON l.line_id=o.pr_line_id WHERE l.pr_id=p.pr_id) AS has_receipt_history FROM purchase_requisitions p ORDER BY p.created_at DESC LIMIT 300"
-    : "SELECT p.*,EXISTS(SELECT 1 FROM stock_operations o JOIN purchase_requisition_items l ON l.line_id=o.pr_line_id WHERE l.pr_id=p.pr_id) AS has_receipt_history FROM purchase_requisitions p WHERE p.requested_by = ? ORDER BY p.created_at DESC LIMIT 300";
+    ? "SELECT p.*,po.po_no,po.link po_link,po.file_name po_file_name,po.issued_date po_issued_date,EXISTS(SELECT 1 FROM stock_operations o JOIN purchase_requisition_items l ON l.line_id=o.pr_line_id WHERE l.pr_id=p.pr_id) AS has_receipt_history FROM purchase_requisitions p LEFT JOIN pr_purchase_orders po ON po.pr_id=p.pr_id ORDER BY p.created_at DESC LIMIT 300"
+    : "SELECT p.*,po.po_no,po.link po_link,po.file_name po_file_name,po.issued_date po_issued_date,EXISTS(SELECT 1 FROM stock_operations o JOIN purchase_requisition_items l ON l.line_id=o.pr_line_id WHERE l.pr_id=p.pr_id) AS has_receipt_history FROM purchase_requisitions p LEFT JOIN pr_purchase_orders po ON po.pr_id=p.pr_id WHERE p.requested_by = ? ORDER BY p.created_at DESC LIMIT 300";
   const result = canViewPrices(user)
     ? await env.DB.prepare(query).all()
     : await env.DB.prepare(query).bind(user.username).all();
@@ -566,10 +570,10 @@ async function completePurchaseRequisition(env,admin,prId){
  const pr=await env.DB.prepare('SELECT * FROM purchase_requisitions WHERE pr_id=?').bind(prId).first();
  if(!pr)throw httpError('ไม่พบใบ PR',404);
  if(pr.status==='COMPLETED')return json({ok:true,already_completed:true});
- if(!['PENDING','APPROVED'].includes(pr.status))throw httpError('สถานะใบ PR ไม่รองรับการจบกระบวนการ',409);
+ if(pr.status!=='RECEIVED')throw httpError('ต้องออก PO และรับสินค้าครบทุกบรรทัดก่อนจบกระบวนการ ไม่สามารถปิดขณะมี Back Order',409);
  const stamp=now(),auditId=nextId('AUD');
  const results=await env.DB.batch([
-  env.DB.prepare("UPDATE purchase_requisitions SET status='COMPLETED',completed_by=?,completed_at=?,updated_at=? WHERE pr_id=? AND status=?").bind(admin.username,stamp,stamp,prId,pr.status),
+  env.DB.prepare("UPDATE purchase_requisitions SET status='COMPLETED',completed_by=?,completed_at=?,updated_at=? WHERE pr_id=? AND status=? AND EXISTS(SELECT 1 FROM pr_purchase_orders po WHERE po.pr_id=purchase_requisitions.pr_id) AND NOT EXISTS(SELECT 1 FROM purchase_requisition_items l WHERE l.pr_id=purchase_requisitions.pr_id AND l.received_qty<l.order_qty-0.000000001)").bind(admin.username,stamp,stamp,prId,pr.status),
   env.DB.prepare("INSERT INTO audit_logs(audit_id,timestamp,username,action,target_type,target_id,result,details) SELECT ?,?,?,'COMPLETE_PR','purchase_requisition',pr_no,'SUCCESS',json_object('pr_id',pr_id,'previous_status',?,'outstanding_lines',(SELECT COUNT(*) FROM purchase_requisition_items WHERE pr_id=? AND received_qty<order_qty)) FROM purchase_requisitions WHERE pr_id=? AND completed_by=? AND completed_at=? AND changes()=1").bind(auditId,stamp,admin.username,pr.status,prId,prId,admin.username,stamp)
  ]);
  if(!results[0].meta.changes)throw httpError('สถานะใบ PR เปลี่ยนแล้ว กรุณารีเฟรช',409);
@@ -908,6 +912,7 @@ async function clearDatabase(request, env, admin) {
   const body = await readBody(request);
   if (String(body.password || "") !== CLEAR_PASSWORD) throw httpError("password สำหรับลบข้อมูลไม่ถูกต้อง", 403);
   await env.DB.batch([
+    env.DB.prepare("DELETE FROM pr_purchase_orders"),
     env.DB.prepare("DELETE FROM analytics_purchase_totals"),
     env.DB.prepare("DELETE FROM pr_delivery_terms"),
     env.DB.prepare("DELETE FROM stock_operation_units"),
@@ -948,7 +953,7 @@ async function replaceTables(env, tables) {
     tables.machines=[...names.values()].map(name=>({machine_id:crypto.randomUUID(),name,is_active:1,created_at:now(),updated_at:now()}));
   }
   const inserts=await restoreInserts(env,tables);
-  const stmts = ["item_imports","pr_split_requests","analytics_purchase_totals","pr_delivery_terms","stock_operation_units","stock_counts","stock_operations","workflow_guards","audit_logs","purchase_requisition_items","purchase_requisitions","movements","stock_units","package_barcodes","items","suppliers","machines","settings","users"].map(table=>env.DB.prepare(`DELETE FROM ${table}`));
+  const stmts = ["pr_purchase_orders","item_imports","pr_split_requests","analytics_purchase_totals","pr_delivery_terms","stock_operation_units","stock_counts","stock_operations","workflow_guards","audit_logs","purchase_requisition_items","purchase_requisitions","movements","stock_units","package_barcodes","items","suppliers","machines","settings","users"].map(table=>env.DB.prepare(`DELETE FROM ${table}`));
   stmts.push(...inserts);
   await env.DB.batch(stmts);
 }
