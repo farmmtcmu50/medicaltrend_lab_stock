@@ -137,7 +137,7 @@ async function api(request, env) {
   if (method === "GET" && path === "/reports") return movementReport(request, env, user);
   if (method === "GET" && path === "/pr-suggestions") return dashboard(new Request(new URL("/api/pr-suggestions",request.url)), env, user, false);
   if (path === '/preferences/item-columns' && ['GET','PUT'].includes(method)) return itemColumnPreferences(request,env,user);
-  if (method === "GET" && path === "/purchase-requisitions") return listPurchaseRequisitions(env, user);
+  if (method === "GET" && path === "/purchase-requisitions") return listPurchaseRequisitions(request, env, user);
   if (method === "POST" && path === "/purchase-requisitions/split") return splitPurchaseRequisitions(request, env, user);
   if (method === "POST" && path === "/purchase-requisitions") return createPurchaseRequisition(request, env, user);
   if(method==='PUT'&&/^\/purchase-requisitions\/[^/]+\/complete$/.test(path)){await requireAdmin(user);return completePurchaseRequisition(env,user,path.split('/')[2]);}
@@ -468,20 +468,20 @@ async function movementReport(request, env, user) {
   return json({ ok: true, report_type: reportType, from: start, to: end, rows: data, summary: { rows: data.length, quantity_sub: totalQty, totals_by_unit: totalsByUnit, items }, can_view_prices: canViewPrices(user) });
 }
 
-async function listPurchaseRequisitions(env, user) {
-  const query = canViewPrices(user)
-    ? "SELECT p.*,po.po_no,po.link po_link,po.file_name po_file_name,po.issued_date po_issued_date,EXISTS(SELECT 1 FROM stock_operations o JOIN purchase_requisition_items l ON l.line_id=o.pr_line_id WHERE l.pr_id=p.pr_id) AS has_receipt_history FROM purchase_requisitions p LEFT JOIN pr_purchase_orders po ON po.pr_id=p.pr_id ORDER BY p.created_at DESC LIMIT 300"
-    : "SELECT p.*,po.po_no,po.link po_link,po.file_name po_file_name,po.issued_date po_issued_date,EXISTS(SELECT 1 FROM stock_operations o JOIN purchase_requisition_items l ON l.line_id=o.pr_line_id WHERE l.pr_id=p.pr_id) AS has_receipt_history FROM purchase_requisitions p LEFT JOIN pr_purchase_orders po ON po.pr_id=p.pr_id WHERE p.requested_by = ? ORDER BY p.created_at DESC LIMIT 300";
-  const result = canViewPrices(user)
-    ? await env.DB.prepare(query).all()
-    : await env.DB.prepare(query).bind(user.username).all();
-  const rows = result.results || [];
-  for (const row of rows) {
-    const items = await env.DB.prepare("SELECT * FROM purchase_requisition_items WHERE pr_id = ? ORDER BY rowid").bind(row.pr_id).all();
-    row.items = canViewPrices(user) ? (items.results || []) : (items.results || []).map(stripPriceFields);
-    row.total_value = canViewPrices(user) ? round(row.items.reduce((sum, item) => sum + Number(item.order_qty || 0) * Number(item.unit_price || 0), 0)) : null;
-  }
-  return json({ ok: true, rows, can_view_prices: canViewPrices(user), can_approve_pr: canViewPrices(user) });
+async function listPurchaseRequisitions(request,env,user){
+ const params=new URL(request.url).searchParams,scope=params.get('scope')||'active';
+ if(!['active','archive'].includes(scope))throw httpError('ประเภทใบ PR ไม่ถูกต้อง');
+ const page=scope==='archive'?Math.max(1,Math.min(100000,parseInt(params.get('page'),10)||1)):1,pageSize=scope==='archive'?50:300,q='%'+String(params.get('q')||'').trim()+'%';
+ const where=`p.status${scope==='archive'?"='COMPLETED'":"<>'COMPLETED'"} AND (?='admin' OR p.requested_by=?) AND (p.pr_no LIKE ? OR p.requester LIKE ? OR po.po_no LIKE ? OR EXISTS(SELECT 1 FROM purchase_requisition_items l WHERE l.pr_id=p.pr_id AND (l.supplier LIKE ? OR l.item_name LIKE ?)))`;
+ const values=[user.role,user.username,q,q,q,q,q],join='FROM purchase_requisitions p LEFT JOIN pr_purchase_orders po ON po.pr_id=p.pr_id';
+ const results=await env.DB.batch([
+  env.DB.prepare(`SELECT p.*,po.po_no,po.link po_link,po.file_name po_file_name,po.issued_date po_issued_date,EXISTS(SELECT 1 FROM stock_operations o JOIN purchase_requisition_items l ON l.line_id=o.pr_line_id WHERE l.pr_id=p.pr_id) AS has_receipt_history ${join} WHERE ${where} ORDER BY ${scope==='archive'?'COALESCE(p.completed_at,p.updated_at,p.created_at)':'p.created_at'} DESC,p.pr_id DESC LIMIT ? OFFSET ?`).bind(...values,pageSize,(page-1)*pageSize),
+  env.DB.prepare(`SELECT COUNT(*) total ${join} WHERE ${where}`).bind(...values)
+ ]);
+ const rows=results[0].results||[],lines=[];
+ for(let offset=0;offset<rows.length;offset+=90){const ids=rows.slice(offset,offset+90).map(row=>row.pr_id);const result=await env.DB.prepare(`SELECT * FROM purchase_requisition_items WHERE pr_id IN (${ids.map(()=>'?').join(',')}) ORDER BY rowid`).bind(...ids).all();lines.push(...result.results);}
+ for(const row of rows){const items=lines.filter(item=>item.pr_id===row.pr_id);row.items=canViewPrices(user)?items:items.map(stripPriceFields);row.total_value=canViewPrices(user)?round(items.reduce((sum,item)=>sum+Number(item.order_qty||0)*Number(item.unit_price||0),0)):null;}
+ return json({ok:true,rows,scope,page,page_size:pageSize,total:results[1].results[0].total,can_view_prices:canViewPrices(user),can_approve_pr:canViewPrices(user)},200,{'cache-control':'no-store'});
 }
 
 const STOCK_BALANCE_SQL=`SELECT CASE WHEN has_sub_unit=0 THEN qty||' '||main_unit ELSE CAST(qty/factor AS INTEGER)||' '||main_unit||CASE WHEN qty%factor>0 THEN ' + '||(qty%factor)||' '||sub_unit ELSE '' END END AS current_stock FROM (SELECT main_unit,sub_unit,has_sub_unit,MAX(1,sub_per_main) factor,(SELECT COUNT(*) FROM stock_units s WHERE s.item_id=i.item_id AND s.status='IN_STOCK') qty FROM items i WHERE item_id=? AND is_deleted=0)`;

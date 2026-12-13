@@ -294,3 +294,10 @@ test('PR actions follow approval, PO, receiving and completion stages',async()=>
  vm.runInContext("state.user.role='staff'",context);assert.doesNotMatch(actions('APPROVED'),/data-issue-po/);assert.doesNotMatch(actions('RECEIVED'),/data-complete-pr/);
  assert.doesNotMatch(vm.runInContext("poReference({pr_id:'P',po_link:'javascript:alert(1)'})",context),/javascript:/);
 });
+
+test('active PR list hides completed rows and archived printing uses archive data only',async()=>{
+ const {context}=await workflowContext();context.drawn=[];context.printed=null;
+ vm.runInContext(`api=async()=>({rows:[{pr_id:'open',status:'APPROVED',items:[]},{pr_id:'closed',status:'COMPLETED',items:[]}]});renderTable=(table,columns,rows)=>{drawn=rows;};`,context);
+ await vm.runInContext('refreshPurchaseRequisitions()',context);assert.equal(context.drawn.length,1);assert.equal(context.drawn[0].pr_id,'open');
+ vm.runInContext(`state.prRequests=[{pr_id:'same',pr_no:'STALE-ACTIVE',items:[]}];state.prArchive=[{pr_id:'same',pr_no:'ARCHIVED-CURRENT',items:[]}];printPrDocument=meta=>{printed=meta;};printSavedPurchaseRequisition('same',true);`,context);assert.equal(context.printed.pr_no,'ARCHIVED-CURRENT');
+});

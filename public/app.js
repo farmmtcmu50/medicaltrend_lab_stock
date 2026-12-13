@@ -148,6 +148,7 @@ function bindUi() {
   $('#closeSplitPrBtn').addEventListener('click',()=>$('#splitPrDialog').close());
   $('#confirmSplitPrBtn').addEventListener('click',submitSupplierPrs);
   $("#submitPrBtn").addEventListener("click", submitPurchaseRequisition);
+  bindPrArchiveUi();
   $("#refreshPrRequestsBtn").addEventListener("click", refreshPurchaseRequisitions);
   $("#clearPrBtn").addEventListener("click", clearPurchaseRequisition);
   $("#cancelEditPrBtn").addEventListener("click", cancelPurchaseRequisitionEdit);
@@ -235,11 +236,13 @@ function selectSettingsTab(key){
 function switchTab(tab) {
   if(tab==='executive'&&state.user?.role!=='admin')tab='reports';
   $$(".nav").forEach((b) => {
-    const isPrParent = b.classList.contains("nav-parent") && tab === "pr-list";
+    const isPrParent = b.classList.contains("nav-parent") && ['pr-list','pr-archive'].includes(tab);
     b.classList.toggle("active", b.dataset.tab === tab || isPrParent || (b.dataset.tab==='reports'&&['executive','back-orders'].includes(tab)));
   });
   $$(".tab").forEach((el) => el.classList.toggle("active", el.id === tab));
   location.hash = tab;
+  if (tab === 'pr-list') refreshPurchaseRequisitions().catch(error=>toast(error.message,true));
+  if (tab === 'pr-archive') refreshPrArchive().catch(error=>toast(error.message,true));
   if (tab === "back-orders") refreshBackOrders().catch(error=>toast(error.message,true));
   if (tab === "executive") refreshExecutive();
   if (tab === "items") { resizeItemsTable(); refreshItems().catch(error=>toast(error.message,true)); }
@@ -939,7 +942,7 @@ async function clearPurchaseRequisition() {
 
 async function refreshPurchaseRequisitions() {
   const res = await api("/api/purchase-requisitions");
-  state.prRequests = res.rows || [];
+  state.prRequests = (res.rows || []).filter(row=>row.status!=='COMPLETED');
   const columns = [
     ["pr_no", "เลขที่ PR"], ["status", "สถานะ"], ["request_date", "วันที่ขอซื้อ"], ["requester", "ผู้ขอซื้อ"],
     ["suppliers", "Supplier"], ["po", "PO"],
@@ -1093,8 +1096,8 @@ function cancelPurchaseRequisitionEdit() {
   toast("ยกเลิกการแก้ไขใบ PR แล้ว");
 }
 
-function printSavedPurchaseRequisition(prId) {
-  const row = state.prRequests.find((item) => item.pr_id === prId);
+function printSavedPurchaseRequisition(prId,archived=false) {
+  const row = (archived?(state.prArchive||[]):state.prRequests).find(item=>item.pr_id===prId);
   if (!row) return;
   printPrDocument({
     pr_no: row.pr_no,
@@ -2188,4 +2191,35 @@ async function refreshBackOrders(){
  $$('[data-back-order-receive]').forEach(button=>button.addEventListener('click',async()=>{await refreshPurchaseRequisitions();await openPrReceiving(button.dataset.backOrderReceive);}));
  $('#backOrdersSummary').textContent=`ค้าง ${result.rows.length} รายการ ใน ${new Set(result.rows.map(row=>row.pr_id)).size} ใบ PR • Supplier: ${selected||'ทั้งหมด'} • ณ ${formatDateTime(new Date().toISOString())}`;$('#printBackOrdersBtn').disabled=false;
  }catch(error){state.backOrders=null;$('#backOrdersTable').innerHTML='';$('#backOrdersSummary').textContent=error.message;throw error;}
+}
+
+function bindPrArchiveUi(){
+ $('#openPrArchiveBtn').addEventListener('click',()=>switchTab('pr-archive'));
+ $('#backToActivePrBtn').addEventListener('click',()=>switchTab('pr-list'));
+ $('#prArchiveForm').addEventListener('submit',event=>{event.preventDefault();refreshPrArchive(1).catch(error=>toast(error.message,true));});
+ $('#prArchivePreviousBtn').addEventListener('click',()=>refreshPrArchive(Math.max(1,(state.prArchivePage||1)-1)).catch(error=>toast(error.message,true)));
+ $('#prArchiveNextBtn').addEventListener('click',()=>refreshPrArchive((state.prArchivePage||1)+1).catch(error=>toast(error.message,true)));
+}
+async function refreshPrArchive(page=state.prArchivePage||1){
+ const request=state.prArchiveRequest=(state.prArchiveRequest||0)+1,params=new URLSearchParams({scope:'archive',page:String(page),q:$('#prArchiveForm').q.value.trim()});
+ state.prArchive=[];$('#prArchiveTable').innerHTML='';$('#prArchiveStatus').textContent='กำลังโหลด Archive…';$('#prArchivePreviousBtn').disabled=true;$('#prArchiveNextBtn').disabled=true;$('#prArchivePage').textContent='';
+ if($('#prArchiveDetailsDialog').open)$('#prArchiveDetailsDialog').close();
+ try{
+  const result=await api('/api/purchase-requisitions?'+params);if(request!==state.prArchiveRequest)return;
+  state.prArchive=(result.rows||[]).filter(row=>row.status==='COMPLETED');state.prArchivePage=result.page;
+  const columns=[['pr_no','เลขที่ PR'],['request_date','วันที่ขอซื้อ'],['requester','ผู้ขอซื้อ'],['suppliers','Supplier'],['po','PO'],['completed_by','จบโดย'],['completed_at','จบเมื่อ'],...(canViewPrices()?[['total_value','มูลค่า']]:[]),['actions','ดูย้อนหลัง']];
+  renderTable($('#prArchiveTable'),columns,state.prArchive.map(row=>({...row,suppliers:[...new Set((row.items||[]).map(item=>item.supplier||'ยังไม่ระบุ Supplier'))].join(', ')})),{po:(_,row)=>poReference(row),completed_at:v=>v?esc(formatDateTime(v)):'—',total_value:money,actions:(_,row)=>`<div class="row-actions"><button data-view-archived-pr="${esc(row.pr_id)}">ดูรายละเอียด</button>${canViewPrices()?`<button data-print-archived-pr="${esc(row.pr_id)}">พิมพ์</button>`:''}</div>`});
+  $$('[data-view-archived-pr]').forEach(button=>button.addEventListener('click',()=>viewArchivedPr(button.dataset.viewArchivedPr)));
+  $$('[data-print-archived-pr]').forEach(button=>button.addEventListener('click',()=>printSavedPurchaseRequisition(button.dataset.printArchivedPr,true)));
+  const pages=Math.max(1,Math.ceil(result.total/result.page_size));$('#prArchivePage').textContent=`หน้า ${result.page} / ${pages}`;$('#prArchivePreviousBtn').disabled=result.page<=1;$('#prArchiveNextBtn').disabled=result.page>=pages;
+  $('#prArchiveStatus').textContent=`พบ ${result.total} ใบที่จบกระบวนการแล้ว • แสดง ${state.prArchive.length} ใบในหน้านี้`;
+ }catch(error){if(request===state.prArchiveRequest)$('#prArchiveStatus').textContent=error.message;throw error;}
+}
+function viewArchivedPr(id){
+ const row=(state.prArchive||[]).find(pr=>pr.pr_id===id);if(!row)return;
+ $('#prArchiveDetailsTitle').textContent=`${row.pr_no} · จบกระบวนการแล้ว`;
+ $('#prArchiveDetailsMeta').textContent=`วันที่ขอซื้อ ${formatDateOnly(row.request_date)} • ผู้ขอซื้อ ${row.requester} • จบโดย ${row.completed_by||'—'} • ${row.completed_at?formatDateTime(row.completed_at):'ไม่ระบุเวลาปิดในข้อมูลเดิม'}`;
+ $('#prArchiveDetailsPo').innerHTML=poReference(row);
+ const columns=[['item_name','สินค้า'],['supplier','Supplier'],['current_stock','Stock ณ วันขอซื้อ'],['order_qty','จำนวนขอซื้อ'],['received_qty','รับจริง'],['remaining_qty','คงค้างตามประวัติ'],['unit','หน่วย'],...(canViewPrices()?[['unit_price','ราคา/หน่วย'],['total_value','มูลค่า']]:[]),['reason','เหตุผล']];
+ renderTable($('#prArchiveDetailsTable'),columns,(row.items||[]).map(item=>({...item,remaining_qty:Math.max(0,Number(item.order_qty)-Number(item.received_qty||0)),total_value:Number(item.order_qty)*Number(item.unit_price||0)})),{unit_price:money,total_value:money});$('#prArchiveDetailsDialog').showModal();
 }

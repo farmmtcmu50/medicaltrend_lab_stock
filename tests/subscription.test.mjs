@@ -663,3 +663,20 @@ test('PO evidence gates receiving, partial deliveries create Back Orders and clo
  assert.equal((await call('/api/restore',{...backup.data,return_safety_backup:false},'POST')).status,200);
  assert.equal((await aDb.prepare('SELECT file_base64 FROM pr_purchase_orders WHERE pr_id=?').bind(pr).first()).file_base64,file);
 });
+
+test('completed PRs are separated into searchable paginated archives with unchanged role restrictions',async()=>{
+ const cookie=await wfAuth(),staff=(await tenantRequest('tenant-a','/api/login',{method:'POST',body:{username:'wf-staff',password}})).cookie;
+ const active=await tenantRequest('tenant-a','/api/purchase-requisitions',{cookie});assert.ok(active.data.rows.every(row=>row.status!=='COMPLETED'));
+ const archive=await tenantRequest('tenant-a','/api/purchase-requisitions?scope=archive',{cookie});assert.equal(archive.status,200);assert.ok(archive.data.rows.length>0);assert.ok(archive.data.rows.every(row=>row.status==='COMPLETED'));assert.ok(archive.data.rows.every(row=>!active.data.rows.some(open=>open.pr_id===row.pr_id)));
+ const po=await tenantRequest('tenant-a','/api/purchase-requisitions?scope=archive&q=PO-STAGES',{cookie});assert.equal(po.data.rows.length,1);assert.equal(po.data.rows[0].po_no,'PO-STAGES');assert.equal(po.data.rows[0].items.length,2);
+ const vendor=await aDb.prepare('SELECT supplier_id,name FROM suppliers WHERE is_active=1 AND is_placeholder=0 LIMIT 1').first(),item=await aDb.prepare('SELECT item_id,main_unit FROM items WHERE is_deleted=0 AND is_active=1 AND has_sub_unit=0 AND supplier_id IS NOT NULL LIMIT 1').first();
+ const owned=(await tenantRequest('tenant-a','/api/purchase-requisitions',{method:'POST',cookie:staff,body:{items:[{item_id:item.item_id,name:'Staff archived item',supplier:vendor.name,order_qty:1,unit:item.main_unit}]}})).data.pr_id;
+ await tenantRequest('tenant-a',`/api/purchase-requisitions/${owned}/approve`,{method:'PUT',cookie,body:{}});
+ const line=await aDb.prepare('SELECT line_id FROM purchase_requisition_items WHERE pr_id=?').bind(owned).first();
+ assert.equal((await wfPost('/api/receive',{item_id:item.item_id,pr_line_id:line.line_id,quantity:1,unit_mode:'main',lot:'ARCHIVE',expiry_date:'2030-12-31'},cookie)).status,200);
+ assert.equal((await tenantRequest('tenant-a',`/api/purchase-requisitions/${owned}/complete`,{method:'PUT',cookie,body:{}})).status,200);
+ const ownArchive=await tenantRequest('tenant-a','/api/purchase-requisitions?scope=archive',{cookie:staff});assert.ok(ownArchive.data.rows.some(row=>row.pr_id===owned));assert.ok(ownArchive.data.rows.every(row=>row.requested_by==='wf-staff'&&row.total_value===null&&row.items.every(item=>!('unit_price' in item))));
+ const time=new Date().toISOString();await aDb.prepare(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<55) INSERT INTO purchase_requisitions(pr_id,pr_no,request_date,status,requested_by,created_at,updated_at,completed_at,completed_by) SELECT 'ARCH-PAGE-'||printf('%03d',n),'ARCH-PAGE-'||printf('%03d',n),date('now'),'COMPLETED','admin',?,?,?,'admin' FROM seq`).bind(time,time,time).run();
+ const first=(await tenantRequest('tenant-a','/api/purchase-requisitions?scope=archive&q=ARCH-PAGE&page=1',{cookie})).data,second=(await tenantRequest('tenant-a','/api/purchase-requisitions?scope=archive&q=ARCH-PAGE&page=2',{cookie})).data;assert.equal(first.total,55);assert.equal(first.rows.length,50);assert.equal(second.rows.length,5);assert.ok(second.rows.every(row=>!first.rows.some(other=>other.pr_id===row.pr_id)));
+ const bCookie=(await tenantRequest('tenant-b','/api/login',{method:'POST',body:{username:'admin',password}})).cookie;assert.equal((await tenantRequest('tenant-b','/api/purchase-requisitions?scope=archive&q=ARCH-PAGE',{cookie:bCookie})).data.total,0);
+});
