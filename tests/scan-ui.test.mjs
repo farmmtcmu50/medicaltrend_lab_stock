@@ -301,3 +301,11 @@ test('active PR list hides completed rows and archived printing uses archive dat
  await vm.runInContext('refreshPurchaseRequisitions()',context);assert.equal(context.drawn.length,1);assert.equal(context.drawn[0].pr_id,'open');
  vm.runInContext(`state.prRequests=[{pr_id:'same',pr_no:'STALE-ACTIVE',items:[]}];state.prArchive=[{pr_id:'same',pr_no:'ARCHIVED-CURRENT',items:[]}];printPrDocument=meta=>{printed=meta;};printSavedPurchaseRequisition('same',true);`,context);assert.equal(context.printed.pr_no,'ARCHIVED-CURRENT');
 });
+
+test('clicking a PR opens read-only items without printing, with role-safe pricing and separate archive data',async()=>{
+ const {context}=await workflowContext();context.tableResult=null;
+ vm.runInContext(`state.prRequests=[{pr_id:'P',pr_no:'OPEN',status:'PARTIALLY_RECEIVED',request_date:'2026-12-13',requester:'staff',items:[{item_name:'Product',order_qty:5,received_qty:2,unit:'BOX',unit_price:100,current_stock:'3 BOX'}]}];state.prArchive=[{pr_id:'P',pr_no:'ARCHIVED',status:'COMPLETED',request_date:'2026-12-01',requester:'staff',items:[]}];window.open=()=>{throw new Error('must not print');};$('#prArchiveDetailsDialog').showModal=()=>{$('#prArchiveDetailsDialog').open=true;};renderTable=(table,columns,rows)=>{tableResult={columns,rows};};viewPrDetails('P');`,context);
+ assert.equal(vm.runInContext("$('#prArchiveDetailsDialog').open",context),true);assert.match(vm.runInContext("$('#prArchiveDetailsTitle').textContent",context),/OPEN/);assert.equal(context.tableResult.rows[0].remaining_qty,3);assert.ok(!context.tableResult.columns.some(([key])=>key==='unit_price'));
+ vm.runInContext("state.user.role='admin';viewPrDetails('P');",context);assert.ok(context.tableResult.columns.some(([key])=>key==='unit_price'));
+ vm.runInContext("viewArchivedPr('P')",context);assert.match(vm.runInContext("$('#prArchiveDetailsTitle').textContent",context),/ARCHIVED/);
+});
