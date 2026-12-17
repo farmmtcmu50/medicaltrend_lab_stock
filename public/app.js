@@ -536,6 +536,7 @@ function selectedItemColumns(){
 function applyItemColumnVisibility(){
  const selected=selectedItemColumns();
  $$('[data-key]',$('#itemsTable')).forEach(cell=>cell.classList.toggle('hidden',!selected.has(cell.dataset.key)));
+ $$('[data-key]',$('#itemsTableCards')).forEach(field=>field.classList.toggle('hidden',!selected.has(field.dataset.key)));
 }
 function renderItemColumns(){
  const host=$('#itemColumns');if(!host)return;const selected=selectedItemColumns();
@@ -972,7 +973,7 @@ async function refreshPurchaseRequisitions() {
     po: (_,row)=>poReference(row),
     actions: (_, row) => prRequestActions(row),
   }, (row) => row.status);
-  $$("[data-view-pr]",$("#prRequestsTable")).forEach(button=>button.addEventListener("click",()=>viewPrDetails(button.dataset.viewPr)));
+  $$("#prRequestsTable [data-view-pr], #prRequestsTableCards [data-view-pr]").forEach(button=>button.addEventListener("click",()=>viewPrDetails(button.dataset.viewPr)));
   $$("[data-approve-pr]").forEach((btn) => btn.addEventListener("click", () => approvePurchaseRequisition(btn.dataset.approvePr)));
   $$("[data-issue-po]").forEach(btn=>btn.addEventListener("click",()=>openPoForm(btn.dataset.issuePo)));
   $$("[data-complete-pr]").forEach(btn=>btn.addEventListener("click",()=>completePurchaseRequisition(btn.dataset.completePr,btn)));
@@ -1671,16 +1672,42 @@ async function refreshAudit() {
   renderTable($("#auditTable"), [["timestamp", "เวลา"], ["username", "User"], ["action", "Action"], ["target_type", "Type"], ["target_id", "Target"], ["result", "Result"], ["details", "Details"]], res.rows);
 }
 
+const mobileRecordLayouts = {
+  itemsTable: ["reagent_name", "active_label", "stock_quantity", "machine"],
+  prRequestsTable: ["pr_no", "status", "suppliers", "request_date"],
+  prArchiveTable: ["pr_no", "suppliers", "request_date"],
+  prArchiveDetailsTable: ["item_name", "order_qty", "unit", "received_qty", "remaining_qty"],
+};
+
 function renderTable(table, cols, rows, formatters = {}, rowClass = null) {
   const wrap=table.closest('.table-wrap');if(wrap){wrap.tabIndex=0;wrap.setAttribute('role','region');wrap.setAttribute('aria-label','ตารางข้อมูล เลื่อนดูคอลัมน์เพิ่มเติมได้');}
-  table.innerHTML = `<thead><tr>${cols.map(([k, label]) => `<th data-key="${k}">${label}</th>`).join("")}</tr></thead><tbody></tbody>`;
-  const tbody = $("tbody", table);
-  tbody.innerHTML = rows.map((row) => `<tr class="${rowClass ? rowClass(row) : ""}">${cols.map(([k]) => {
-    const raw = row[k] ?? "";
-    const value = formatters[k] ? formatters[k](raw, row) : formatDisplayValue(k, raw);
-    return `<td data-key="${k}">${value}</td>`;
-  }).join("")}</tr>`).join("");
+  const records = rows.map(row => ({row, fields: cols.map(([key, label]) => ({
+    key,
+    label,
+    value: formatters[key] ? formatters[key](row[key] ?? "", row) : formatDisplayValue(key, row[key] ?? ""),
+  }))}));
+  table.innerHTML = `<thead><tr>${cols.map(([key, label]) => `<th data-key="${key}">${label}</th>`).join("")}</tr></thead><tbody></tbody>`;
+  $("tbody", table).innerHTML = records.map(({row, fields}) =>
+    `<tr class="${rowClass ? rowClass(row) : ""}">${fields.map(({key, value}) => `<td data-key="${key}">${value}</td>`).join("")}</tr>`
+  ).join("");
   $$("th", table).forEach((th) => th.addEventListener("click", () => sortTable(table, th.cellIndex)));
+  const layout = mobileRecordLayouts[table.id];
+  if (layout) renderMobileRecords(wrap, $(`#${table.id}Cards`), records, layout);
+}
+
+function renderMobileRecords(tableWrap, host, records, [titleKey, ...summaryKeys]) {
+  tableWrap.classList.add("mobile-record-table");
+  const fieldHtml = ({key, label, value}) => `<div data-key="${key}"><dt>${esc(label)}</dt><dd>${value || "—"}</dd></div>`;
+  host.innerHTML = records.map(({fields}) => {
+    const title = fields.find(field => field.key === titleKey);
+    const summary = summaryKeys.map(key => fields.find(field => field.key === key)).filter(Boolean);
+    const detail = fields.filter(field => field.key !== titleKey && !summaryKeys.includes(field.key));
+    return `<article class="mobile-record">
+      <h4 data-key="${titleKey}">${title?.value || "—"}</h4>
+      <dl class="mobile-record-fields">${summary.map(fieldHtml).join("")}</dl>
+      <details><summary>รายละเอียดเพิ่มเติม</summary><dl class="mobile-record-fields">${detail.map(fieldHtml).join("")}</dl></details>
+    </article>`;
+  }).join("") || '<p class="muted">ไม่พบรายการ</p>';
 }
 
 function formatDisplayValue(key, value) {
@@ -2221,7 +2248,7 @@ function bindPrArchiveUi(){
 }
 async function refreshPrArchive(page=state.prArchivePage||1){
  const request=state.prArchiveRequest=(state.prArchiveRequest||0)+1,params=new URLSearchParams({scope:'archive',page:String(page),q:$('#prArchiveForm').q.value.trim()});
- state.prArchive=[];$('#prArchiveTable').innerHTML='';$('#prArchiveStatus').textContent='กำลังโหลด Archive…';$('#prArchivePreviousBtn').disabled=true;$('#prArchiveNextBtn').disabled=true;$('#prArchivePage').textContent='';
+ state.prArchive=[];$('#prArchiveTable').innerHTML='';$('#prArchiveTableCards').innerHTML='';$('#prArchiveStatus').textContent='กำลังโหลด Archive…';$('#prArchivePreviousBtn').disabled=true;$('#prArchiveNextBtn').disabled=true;$('#prArchivePage').textContent='';
  if($('#prArchiveDetailsDialog').open)$('#prArchiveDetailsDialog').close();
  try{
   const result=await api('/api/purchase-requisitions?'+params);if(request!==state.prArchiveRequest)return;

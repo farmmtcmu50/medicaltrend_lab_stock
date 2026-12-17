@@ -148,6 +148,7 @@
         <div class="table-wrap">
           <table id="itemsTable" class="data-table sortable"></table>
         </div>
+        <div id="itemsTableCards" class="mobile-records"></div>
       </section>
 
       <section id="receive" class="tab">
@@ -333,13 +334,14 @@
         </header>
         <section class="panel">
           <p class="panel">1. อนุมัติ → 2. ออก PO พร้อมไฟล์/Link → 3. รับเข้าตามรายการและจำนวนจริง → 4. จบกระบวนการเมื่อรับครบ • ส่วนที่รับไม่ครบจะแสดงใน Back Order</p>
-        <div class="table-wrap">
+          <div class="table-wrap">
             <table id="prRequestsTable" class="data-table sortable"></table>
           </div>
+          <div id="prRequestsTableCards" class="mobile-records"></div>
         </section>
       </section>
 
-      <section id="pr-archive" class="tab"><header class="page-head"><div><h2>Archive PR</h2><p class="muted">ใบ PR ที่จบกระบวนการแล้ว • Admin เห็นทั้งหมด Staff เห็นใบของตนเอง</p></div><button id="backToActivePrBtn" type="button">กลับใบ PR ที่ดำเนินการอยู่</button></header><form id="prArchiveForm" class="panel executive-filters"><label>ค้นหาย้อนหลัง<input name="q" placeholder="เลข PR / PO / Supplier / สินค้า / ผู้ขอซื้อ"></label><button class="primary">ค้นหา / รีเฟรช</button></form><p id="prArchiveStatus" role="status"></p><div class="table-wrap"><table id="prArchiveTable"></table></div><div class="button-row"><button id="prArchivePreviousBtn" type="button">ก่อนหน้า</button><span id="prArchivePage"></span><button id="prArchiveNextBtn" type="button">ถัดไป</button></div></section>
+      <section id="pr-archive" class="tab"><header class="page-head"><div><h2>Archive PR</h2><p class="muted">ใบ PR ที่จบกระบวนการแล้ว • Admin เห็นทั้งหมด Staff เห็นใบของตนเอง</p></div><button id="backToActivePrBtn" type="button">กลับใบ PR ที่ดำเนินการอยู่</button></header><form id="prArchiveForm" class="panel executive-filters"><label>ค้นหาย้อนหลัง<input name="q" placeholder="เลข PR / PO / Supplier / สินค้า / ผู้ขอซื้อ"></label><button class="primary">ค้นหา / รีเฟรช</button></form><p id="prArchiveStatus" role="status"></p><div class="table-wrap"><table id="prArchiveTable"></table></div><div id="prArchiveTableCards" class="mobile-records"></div><div class="button-row"><button id="prArchivePreviousBtn" type="button">ก่อนหน้า</button><span id="prArchivePage"></span><button id="prArchiveNextBtn" type="button">ถัดไป</button></div></section>
       <section id="settings" class="tab">
         <header class="page-head"><div><h2>ตั้งค่า</h2><p class="muted">Backup, Restore, Users, Audit และข้อมูลระบบ</p></div></header>
         <div class="settings-tabs" role="tablist" aria-label="หัวข้อการตั้งค่า">
@@ -519,7 +521,7 @@
   </dialog>
 
   <dialog id="operationDetailsDialog" class="form-dialog table-dialog"><div class="panel"><h3>QR ในรายการ</h3><div id="operationDetailsRows" class="table-wrap"></div><form method="dialog"><button>ปิด</button></form></div></dialog>
-  <dialog id="prArchiveDetailsDialog" class="analytics-dialog"><form method="dialog"><button class="analytics-close">ปิด</button></form><h3 id="prArchiveDetailsTitle"></h3><p id="prArchiveDetailsMeta"></p><div id="prArchiveDetailsPo"></div><div class="table-wrap"><table id="prArchiveDetailsTable"></table></div></dialog>
+  <dialog id="prArchiveDetailsDialog" class="analytics-dialog"><form method="dialog"><button class="analytics-close">ปิด</button></form><h3 id="prArchiveDetailsTitle"></h3><p id="prArchiveDetailsMeta"></p><div id="prArchiveDetailsPo"></div><div class="table-wrap"><table id="prArchiveDetailsTable"></table></div><div id="prArchiveDetailsTableCards" class="mobile-records"></div></dialog>
   <dialog id="poDialog" class="form-dialog"><form id="poForm" class="panel stack"><h3 id="poTitle">ออก PO</h3><input name="pr_id" type="hidden"><label>เลข PO (ถ้ามี)<input name="po_no" maxlength="120"></label><label>วันที่ออก PO<input name="issued_date" type="date" required></label><label>วันที่นัดส่ง (ถ้ามี)<input name="expected_date" type="date"></label><label>Link PO<input name="link" type="url" maxlength="2000" placeholder="https://..."></label><label>หรือแนบไฟล์ PO<input name="file" type="file" accept="application/pdf,image/png,image/jpeg,image/webp"></label><p class="muted">ต้องมีไฟล์หรือ Link อย่างน้อยหนึ่งอย่าง • PDF/PNG/JPG/WebP ไม่เกิน 1 MB</p><button class="primary">บันทึก PO และไปขั้นตอนรับเข้า</button><button type="button" id="closePoDialog">ยกเลิก</button><p id="poStatus" role="alert"></p></form></dialog>
   <dialog id="prReceivingDialog" class="form-dialog table-dialog"><div class="panel"><h3 id="prReceivingTitle">รับของจาก PR</h3><label>สินค้าสำหรับบรรทัดที่เพิ่มเอง<select id="prReceiptItem"></select></label><div id="prReceivingRows" class="table-wrap"></div><form method="dialog"><button>ปิด</button></form></div></dialog>
   <div id="workflowLabels" class="workflow-labels panel" hidden><span>มี QR จากรายการล่าสุด</span><button id="printWorkflowLabels">พิมพ์ QR ล่าสุด</button></div>

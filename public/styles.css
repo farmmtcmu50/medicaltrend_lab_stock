@@ -1015,3 +1015,43 @@ th[data-key="select"] { width:44px; min-width:44px; }
   #dashboard .summary-grid article { min-height: 86px; padding: 12px; }
   #dashboard .summary-grid strong { font-size: clamp(18px, 5vw, 24px); }
 }
+
+.mobile-records { display: none; }
+
+@media screen and (max-width: 640px) {
+  #items > .mobile-record-table, .mobile-record-table { display: none; }
+  .mobile-records { display: grid; gap: 10px; }
+  .mobile-record {
+    min-width: 0;
+    padding: 12px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    overflow-wrap: anywhere;
+  }
+  .mobile-record h4 { margin: 0; font-size: 16px; }
+  .mobile-record-fields { display: grid; gap: 6px; margin: 6px 0; }
+  .mobile-record-fields > div {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 8px;
+    align-items: start;
+  }
+  .mobile-record-fields dt { font-size: 13px; color: var(--muted); }
+  .mobile-record-fields dd { min-width: 0; margin: 0; }
+  .mobile-record-fields > [data-key="actions"] { grid-template-columns: minmax(0, 1fr); }
+  .mobile-record-fields [data-key="actions"] dt { display: none; }
+  .mobile-record .row-actions { min-width: 0; max-width: none; flex-wrap: wrap; }
+  .mobile-record .row-actions button { max-width: 100%; white-space: normal; }
+  .mobile-record summary {
+    min-height: 44px;
+    padding: 10px 0;
+    color: var(--primary-dark);
+    font-weight: 650;
+    cursor: pointer;
+  }
+  .mobile-record details { margin-top: 8px; border-top: 1px solid var(--line); }
+  .mobile-record details:not(:has(.mobile-record-fields > :not(.hidden))) { display: none; }
+  #prArchiveTableCards [data-key="actions"] [data-view-archived-pr] { display: none; }
+  #prArchiveTableCards [data-key="actions"]:not(:has([data-print-archived-pr])) { display: none; }
+}
