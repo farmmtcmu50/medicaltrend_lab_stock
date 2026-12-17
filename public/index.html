@@ -37,7 +37,9 @@
           <small id="userLabel"></small>
         </div>
       </div>
-      <nav>
+      <button id="mobileMenuBtn" class="mobile-menu-toggle" type="button" aria-expanded="false" aria-controls="sidebarMenu"><span aria-hidden="true">☰</span> เมนู</button>
+      <div id="sidebarMenu" class="sidebar-menu">
+      <nav aria-label="เมนูหลัก">
         <button class="nav active" data-tab="dashboard"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13.5 9.2 8l3.7 3.6L20 4.5"/><path d="M4 19.5h16"/><path d="M5.5 16.5V19"/><path d="M10 13v6"/><path d="M14.5 15v4"/><path d="M19 10.5V19"/></svg></span>Dashboard</button>
         <button class="nav" data-tab="items"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6"/><path d="M10 3v5.2l-4.4 8A3.2 3.2 0 0 0 8.4 21h7.2a3.2 3.2 0 0 0 2.8-4.8L14 8.2V3"/><path d="M8 15h8"/><path d="M9.5 18h5"/></svg></span>รายการสินค้า</button>
         <button class="nav" data-tab="machines"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h16v18H4zM7 7h10v5H7zM7 16h2m4 0h4"/></svg></span>ทะเบียนเครื่อง</button>
@@ -62,6 +64,7 @@
       </nav>
       <button id="logoutBtn" class="ghost">Logout</button>
       <p class="sidebar-copy">Copyright 2026 Medical Trend Company Limited All rights reserved</p>
+      </div>
     </aside>
 
     <section class="content">

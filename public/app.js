@@ -91,7 +91,24 @@ function bindUi() {
     await api("/api/logout", { method: "POST" });
     location.reload();
   });
-  $$(".nav").forEach((btn) => btn.addEventListener("click", () => switchTab(btn.dataset.tab)));
+  const mobileMenu = $("#mobileMenuBtn");
+  mobileMenu.addEventListener("click", () => {
+    mobileMenu.setAttribute("aria-expanded", String(mobileMenu.getAttribute("aria-expanded") !== "true"));
+  });
+  mobileMenu.closest(".sidebar").addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || mobileMenu.offsetWidth === 0 || mobileMenu.getAttribute("aria-expanded") !== "true") return;
+    event.preventDefault();
+    mobileMenu.setAttribute("aria-expanded", "false");
+    mobileMenu.focus();
+  });
+  $$(".nav").forEach((btn) => btn.addEventListener("click", () => {
+    switchTab(btn.dataset.tab);
+    if (mobileMenu.offsetWidth > 0) {
+      mobileMenu.setAttribute("aria-expanded", "false");
+      mobileMenu.focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    }
+  }));
 
   $("#dashboardSearchBtn").addEventListener("click", refreshDashboard);
   $("#dashboardSearch").addEventListener("keydown", enter(refreshDashboard));
