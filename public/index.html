@@ -43,7 +43,10 @@
         <button class="nav active" data-tab="dashboard"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13.5 9.2 8l3.7 3.6L20 4.5"/><path d="M4 19.5h16"/><path d="M5.5 16.5V19"/><path d="M10 13v6"/><path d="M14.5 15v4"/><path d="M19 10.5V19"/></svg></span>Dashboard</button>
         <button class="nav" data-tab="items"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6"/><path d="M10 3v5.2l-4.4 8A3.2 3.2 0 0 0 8.4 21h7.2a3.2 3.2 0 0 0 2.8-4.8L14 8.2V3"/><path d="M8 15h8"/><path d="M9.5 18h5"/></svg></span>รายการสินค้า</button>
         <button class="nav" data-tab="machines"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h16v18H4zM7 7h10v5H7zM7 16h2m4 0h4"/></svg></span>ทะเบียนเครื่อง</button>
+        <div class="nav-group">
         <button class="nav" data-tab="suppliers"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21V7l9-4v18M12 9h9v12M1 21h22M6 9h3M6 13h3M6 17h3M16 13h2M16 17h2"/></svg></span>ทะเบียน Supplier</button>
+          <div class="nav-children"><button class="nav nav-sub" data-tab="supplier-reviews">ประเมินผู้ขายประจำปี</button></div>
+        </div>
         <button class="nav" data-tab="receive"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5z"/><path d="M12 12v8.5"/><path d="m4.5 8 7.5 4 7.5-4"/><path d="M12 3v5.5"/><path d="m9.5 6 2.5 2.5L14.5 6"/></svg></span>รับเข้าคลัง</button>
         <button class="nav" data-tab="reprint"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7V4h10v3"/><path d="M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><path d="M7 14h10v7H7z"/><path d="M9 17h6"/></svg></span>พิมพ์ QR ซ้ำ</button>
         <button class="nav" data-tab="consume"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4"/><path d="M14 5h4"/><path d="M6 19h4"/><path d="M14 19h4"/><path d="M5 6v4"/><path d="M19 6v4"/><path d="M5 14v4"/><path d="M19 14v4"/><path d="M8 12h8"/><path d="m13.5 9.5 2.5 2.5-2.5 2.5"/></svg></span>ตัด Stock</button>
@@ -127,6 +130,18 @@
 
       <section id="machines" class="tab"><header class="page-head"><div><h2>ทะเบียนเครื่องตรวจวิเคราะห์</h2><p class="muted">ใช้ชื่อกลางเดียวกันสำหรับทุกรายการสินค้า</p></div><div class="toolbar"><input id="machineSearch" placeholder="ค้นหาชื่อเครื่อง"><button id="machineSearchBtn">ค้นหา</button><button id="newMachineBtn" class="primary admin-only">เพิ่มเครื่อง</button></div></header><div class="table-wrap"><table id="machinesTable"></table></div></section>
       <section id="suppliers" class="tab"><header class="page-head"><div><h2>ทะเบียน Supplier</h2><p class="muted">สินค้าประจำ Supplier และสต๊อกแยกตามผู้ขายที่รับเข้า</p></div><div class="toolbar"><input id="supplierSearch" placeholder="ค้นหาชื่อ / ผู้ติดต่อ / โทรศัพท์"><button id="supplierSearchBtn">ค้นหา</button><button id="newSupplierBtn" class="primary admin-only">เพิ่ม Supplier</button></div></header><p class="panel">ข้อมูลเดิมที่ไม่มีผู้ขายอยู่ใน “ยังไม่ระบุ Supplier” กรุณาผูกผู้ขายจริงในรายการสินค้า • สต๊อกเดิมอ้างอิงผู้ขายจากข้อมูลสินค้า ณ วันย้ายข้อมูล ไม่ใช่หลักฐานการซื้อย้อนหลัง</p><div class="table-wrap"><table id="suppliersTable" class="data-table sortable"></table></div></section>
+      <section id="supplier-reviews" class="tab">
+        <header class="page-head"><div><h2>ประเมินผู้ขายประจำปี</h2></div></header>
+        <form id="supplierReviewFilters" class="panel executive-filters">
+          <label>ปีประเมิน (ค.ศ.)<input name="year" type="number" min="2000" max="2199" required></label>
+          <label>ค้นหา Supplier<input name="query" type="search"></label>
+          <label>แสดง<select name="scope"><option value="activity">มี PO หรือเริ่มประเมินแล้ว</option><option value="all">ทุก Supplier</option></select></label>
+          <button class="primary">แสดงผล</button>
+        </form>
+        <p id="supplierReviewStatus" role="status"></p>
+        <div id="supplierReviewResults" class="supplier-review-grid"></div>
+      </section>
+
       <section id="items" class="tab">
         <header class="page-head">
           <div>
@@ -430,6 +445,11 @@
     </section>
   </main>
 
+  <dialog id="supplierReviewDialog" class="form-dialog">
+    <div class="dialog-head"><h3 id="supplierReviewTitle"></h3><form method="dialog"><button>ปิด</button></form></div>
+    <div id="supplierReviewBody"></div>
+    <p id="supplierReviewError" role="alert"></p>
+  </dialog>
   <dialog id="executiveDetailsDialog" class="analytics-dialog"><form method="dialog"><button class="analytics-close">ปิด</button></form><h3 id="executiveDetailsTitle"></h3><div class="table-wrap"><table id="executiveDetailsTable"></table></div></dialog>
   <dialog id="expiredDisposalDialog" class="form-dialog"><form id="expiredDisposalForm" class="panel stack"><h3>ตัดสินค้าหมดอายุทิ้ง</h3><p id="expiredDisposalItem"></p><label>Lot / วันหมดอายุ<select name="lot_index" required></select></label><p id="expiredDisposalBalance" class="muted"></p><label><span>จำนวนตัดทิ้ง (<span id="expiredDisposalUnit"></span>)</span><input name="quantity" type="number" min="1" max="2000" step="1" required></label><label>เหตุผล<input name="reason" value="สินค้าหมดอายุ" minlength="3" maxlength="450" required></label><p class="muted">ระบบตัดเฉพาะ Lot ที่เลือก ไม่ตัด Lot อื่น บันทึกเป็นรายการตัดทิ้งแยกจากการนำไปใช้งาน</p><button class="danger" id="saveExpiredDisposalBtn">บันทึกตัดทิ้ง</button><button type="button" id="cancelExpiredDisposalBtn">ยกเลิก</button></form></dialog>
   <dialog id="itemLotsDialog" class="analytics-dialog"><form method="dialog"><button class="analytics-close">ปิด</button></form><h3 id="itemLotsTitle">จัดการ Lot สินค้า</h3><p class="muted">แยกตามเลข Lot และวันหมดอายุ • จำนวนเป็นหน่วยที่ใช้ตัดจริง • แก้ไขข้อมูลได้เฉพาะผู้ดูแล และ Lot ที่ยังอยู่ในคลังครบทุกหน่วย</p><div class="table-wrap"><table id="itemLotsTable"></table></div></dialog>

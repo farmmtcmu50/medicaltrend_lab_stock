@@ -518,7 +518,7 @@ test('full backups round-trip 21,000 stock rows; invalid backups leave the datab
  const {restoreInserts}=await import('../src/backup.js');
  const rows=Array.from({length:21000},(_,i)=>({barcode:`BACKUP-LARGE-${i}`,item_id:'shared-id',reagent_name:'Backup test',lot:'BULK',expiry_date:'2030-12-31',received_at:time,sub_unit:'ขวด',status:'IN_STOCK'}));
  await aDb.batch(await restoreInserts({DB:aDb},{stock_units:rows}));
- const backup=await tenantRequest('tenant-a','/api/backup',{cookie});assert.equal(backup.status,200);assert.equal(backup.data.version,3);assert.ok(backup.data.counts.stock_units>=21000);assert.ok(Array.isArray(backup.data.tables.pr_split_requests));
+ const backup=await tenantRequest('tenant-a','/api/backup',{cookie});assert.equal(backup.status,200);assert.equal(backup.data.version,4);assert.ok(backup.data.counts.stock_units>=21000);assert.ok(Array.isArray(backup.data.tables.pr_split_requests));
  const staff=(await tenantRequest('tenant-a','/api/login',{method:'POST',body:{username:'wf-staff',password}})).cookie;
  assert.equal((await tenantRequest('tenant-a','/api/backup',{cookie:staff})).status,403);
  for(const alter of [data=>delete data.tables.stock_units,data=>data.counts.items++,data=>data.tables.items[0]['invalid_column']=1]){
@@ -679,4 +679,71 @@ test('completed PRs are separated into searchable paginated archives with unchan
  const time=new Date().toISOString();await aDb.prepare(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<55) INSERT INTO purchase_requisitions(pr_id,pr_no,request_date,status,requested_by,created_at,updated_at,completed_at,completed_by) SELECT 'ARCH-PAGE-'||printf('%03d',n),'ARCH-PAGE-'||printf('%03d',n),date('now'),'COMPLETED','admin',?,?,?,'admin' FROM seq`).bind(time,time,time).run();
  const first=(await tenantRequest('tenant-a','/api/purchase-requisitions?scope=archive&q=ARCH-PAGE&page=1',{cookie})).data,second=(await tenantRequest('tenant-a','/api/purchase-requisitions?scope=archive&q=ARCH-PAGE&page=2',{cookie})).data;assert.equal(first.total,55);assert.equal(first.rows.length,50);assert.equal(second.rows.length,5);assert.ok(second.rows.every(row=>!first.rows.some(other=>other.pr_id===row.pr_id)));
  const bCookie=(await tenantRequest('tenant-b','/api/login',{method:'POST',body:{username:'admin',password}})).cookie;assert.equal((await tenantRequest('tenant-b','/api/purchase-requisitions?scope=archive&q=ARCH-PAGE',{cookie:bCookie})).data.total,0);
+});
+
+test('annual supplier review uses delivery history, locks approved evidence and enforces approval rights', async () => {
+  const admin = await wfAuth();
+  const staff = (await tenantRequest('tenant-a','/api/login',{method:'POST',body:{username:'wf-staff',password}})).cookie;
+  const supplier = 'annual-review-vendor';
+  const issued = '2025-01-01';
+  await aDb.prepare('INSERT INTO suppliers(supplier_id,name,created_at,updated_at) VALUES(?,?,?,?)').bind(supplier,'Annual Review Vendor',issued,issued).run();
+  for (const [suffix,due,received,events] of [
+    ['on-time','2025-01-10',4, [['2025-01-08T08:00:00Z',2,''],['2025-01-10T10:00:00Z',2,'']]],
+    ['partial','2025-01-10',2, [['2025-01-08T08:00:00Z',2,''],['2025-01-09T08:00:00Z',2,'reversed']]],
+    ['late','2025-01-10',4, [['2025-01-10T19:00:00Z',4,'']]],
+    ['undated',null,0, []],
+    ['no-history','2025-01-10',4, []],
+  ]) {
+    const id = 'review-'+suffix;
+    await aDb.prepare('INSERT INTO purchase_requisitions(pr_id,pr_no,request_date,created_at,updated_at) VALUES(?,?,?,?,?)').bind(id,id,issued,issued,issued).run();
+    await aDb.prepare('INSERT INTO pr_purchase_orders(pr_id,po_no,link,issued_date,issued_by,created_at) VALUES(?,?,?,?,?,?)').bind(id,'PO-'+suffix,'https://example.com/po',issued,'admin',issued).run();
+    if (due) await aDb.prepare('INSERT INTO pr_delivery_terms VALUES(?,?,?,?,?)').bind(id,issued,due,'admin',issued).run();
+    await aDb.prepare('INSERT INTO purchase_requisition_items(line_id,pr_id,supplier_id,order_qty,received_qty) VALUES(?,?,?,?,?)').bind(id,id,supplier,4,received).run();
+    for (const [index,[time,qty,reversed]] of events.entries()) {
+      const op = id+'-'+index;
+      await aDb.prepare(`INSERT INTO stock_operations(operation_id,request_id,username,kind,created_at,payload_hash,response_json,pr_line_id,pr_quantity,reversed_by)
+        VALUES(?,?,'admin','RECEIVE',?,'','{}',?,?,?)`).bind(op,op,time,id,qty,reversed).run();
+    }
+  }
+  const base='/api/supplier-reviews?year=2025';
+  const path=base+'&supplier_id='+supplier;
+  const get=(url=path,cookie=staff)=>tenantRequest('tenant-a',url,{cookie});
+  const put=(body,cookie=staff)=>tenantRequest('tenant-a',path,{method:'PUT',cookie,body});
+  const overview=await get(base);
+  assert.equal(overview.data.rows.find(row=>row.supplier_id===supplier).po_count,5);
+  const preview=await get();
+  assert.equal(preview.status,200);
+  assert.equal(preview.data.metrics.eligible,3);
+  assert.equal(preview.data.metrics.on_time,1);
+  assert.equal(preview.data.metrics.no_due_date,1);
+  assert.equal(preview.data.metrics.missing_history,1);
+  assert.equal(preview.data.metrics.orders.find(row=>row.po_no==='PO-late').received_date,'2025-01-11');
+  assert.equal(preview.data.metrics.orders.find(row=>row.po_no==='PO-partial').result,'OUTSTANDING');
+  const form={
+    scores:{quality:{score:90,note:'QC check'},commercial:{score:80,link:'https://example.com/quote'},service:{score:100,note:'Support log'}},
+    recommendation:'CONTINUE',summary:'Keep the vendor',
+  };
+  assert.equal((await put({action:'submit',revision:0,form:{}})).status,400);
+  const draft=await put({action:'save',revision:0,form});
+  assert.equal(draft.data.review.status,'DRAFT');
+  assert.equal((await put({action:'save',revision:0,form})).status,409);
+  assert.equal((await put({action:'submit',revision:1,form})).data.review.status,'SUBMITTED');
+  assert.equal((await put({action:'approve',revision:2})).status,403);
+  await aDb.prepare("UPDATE pr_delivery_terms SET expected_date='2025-01-12' WHERE pr_id='review-late'").run();
+  assert.equal((await put({action:'approve',revision:2},admin)).status,409);
+  assert.equal((await put({action:'return',revision:2,note:'Recheck date'},admin)).data.review.status,'DRAFT');
+  assert.equal((await put({action:'submit',revision:3,form})).status,200);
+  const approved=await put({action:'approve',revision:4},admin);
+  assert.equal(approved.data.review.status,'APPROVED');
+  assert.equal(approved.data.review.final_score,81.33);
+  assert.equal((await put({action:'save',revision:5,form},admin)).status,409);
+  await aDb.prepare("UPDATE suppliers SET name='Vendor Renamed' WHERE supplier_id=?").bind(supplier).run();
+  await aDb.prepare("UPDATE pr_delivery_terms SET expected_date='2025-01-02' WHERE pr_id='review-late'").run();
+  const historic=await get();
+  assert.equal(historic.data.supplier_name,'Annual Review Vendor');
+  assert.equal(historic.data.metrics.on_time,2);
+  assert.equal((await get(base.replace('2025','2024'))).data.rows.find(row=>row.supplier_id===supplier).status,null);
+  assert.equal((await aDb.prepare("SELECT COUNT(*) n FROM audit_logs WHERE target_id=? AND action='SUPPLIER_REVIEW_APPROVE'").bind('2025/'+supplier).first()).n,1);
+  const backup=await tenantRequest('tenant-a','/api/backup',{cookie:admin});
+  assert.equal(backup.data.tables.supplier_reviews.find(row=>row.supplier_id===supplier).status,'APPROVED');
 });

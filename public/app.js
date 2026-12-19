@@ -37,13 +37,15 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
 const workflowUi = {busy:false,consumeBusy:false,operations:[],cursor:null,counts:[],prLines:[],recent:[]};
-let bindExecutiveUi,refreshExecutive;
+let bindExecutiveUi,refreshExecutive,supplierReviews;
 boot();
 
 async function boot() {
   const {createExecutiveReport}=await import('/executive.js');
   const executive=createExecutiveReport({state,$,$$,api,formData,todayText,renderTable,money,esc,toast,switchTab,renderInventoryVisual});
   bindExecutiveUi=executive.bindExecutiveUi;refreshExecutive=executive.refreshExecutive;
+  const {createSupplierReviews}=await import("/supplier-reviews.js");
+  supplierReviews=createSupplierReviews({state,$,$$,api,esc,formatDateOnly,formatDateTime,toast});
   bindUi();
   try {
     const me = await api("/api/me");
@@ -60,6 +62,7 @@ async function boot() {
 function bindUi() {
   bindProcurementUi();
   bindExecutiveUi();
+  supplierReviews.bind();
   $$('[data-settings-tab]').forEach(button=>{
     button.addEventListener('click',()=>selectSettingsTab(button.dataset.settingsTab));
     button.addEventListener('keydown',event=>{
@@ -254,7 +257,7 @@ function switchTab(tab) {
   if(tab==='executive'&&state.user?.role!=='admin')tab='reports';
   $$(".nav").forEach((b) => {
     const isPrParent = b.classList.contains("nav-parent") && ['pr-list','pr-archive'].includes(tab);
-    b.classList.toggle("active", b.dataset.tab === tab || isPrParent || (b.dataset.tab==='reports'&&['executive','back-orders'].includes(tab)));
+    b.classList.toggle("active", b.dataset.tab === tab || (b.dataset.tab === "suppliers" && tab === "supplier-reviews") || isPrParent || (b.dataset.tab==='reports'&&['executive','back-orders'].includes(tab)));
   });
   $$(".tab").forEach((el) => el.classList.toggle("active", el.id === tab));
   location.hash = tab;
@@ -264,6 +267,7 @@ function switchTab(tab) {
   if (tab === "executive") refreshExecutive();
   if (tab === "items") { resizeItemsTable(); refreshItems().catch(error=>toast(error.message,true)); }
   if (tab === "machines") refreshMachineRegistry().catch(error=>toast(error.message,true));
+  if (tab === "supplier-reviews") supplierReviews.refresh();
   if (tab === "suppliers") refreshSuppliers().catch(error=>toast(error.message,true));
   if (tab === "operations") refreshOperations().catch(error=>toast(error.message,true));
   if (tab === "counts") refreshCounts().catch(error=>toast(error.message,true));

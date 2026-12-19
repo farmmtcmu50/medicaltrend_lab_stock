@@ -1055,3 +1055,27 @@ th[data-key="select"] { width:44px; min-width:44px; }
   #prArchiveTableCards [data-key="actions"] [data-view-archived-pr] { display: none; }
   #prArchiveTableCards [data-key="actions"]:not(:has([data-print-archived-pr])) { display: none; }
 }
+
+.supplier-review-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.supplier-review-card {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  padding: 14px;
+  overflow-wrap: anywhere;
+}
+.supplier-review-card h3, #supplierReviewDialog h4 { margin: 0; }
+.supplier-review-card p { margin: 6px 0 12px; }
+#supplierReviewDialog { overflow-wrap: anywhere; }
+#supplierReviewDialog .supplier-review-grid .panel { margin: 0; }
+#supplierReviewDialog .stack > p { margin: 0; }
+#supplierReviewError { color: var(--critical); }
+.review-orders summary { cursor: pointer; color: var(--primary-dark); }
+.review-orders li { margin: 8px 0; }
+.review-note { white-space: pre-wrap; }

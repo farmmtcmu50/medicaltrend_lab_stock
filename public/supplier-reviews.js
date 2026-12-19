@@ -1,0 +1,195 @@
+const criteria = [
+  ['delivery','การส่งมอบ',35], ['quality','คุณภาพสินค้า',30],
+  ['commercial','ราคาและเงื่อนไขการค้า',20], ['service','บริการและการแก้ปัญหา',15],
+];
+const statusLabels = {DRAFT:'ร่าง',SUBMITTED:'รออนุมัติ',APPROVED:'อนุมัติแล้ว'};
+const recommendations = {CONTINUE:'ใช้ต่อ',MONITOR:'ใช้ต่อโดยติดตามการปรับปรุง',REVIEW:'ทบทวนการใช้ผู้ขาย'};
+const deliveryLabels = {
+  ON_TIME:'ตรงเวลาและครบ', LATE:'รับครบเกินกำหนด', OUTSTANDING:'เลยกำหนดและยังรับไม่ครบ',
+  NO_DUE_DATE:'ไม่มีวันนัดส่ง', MISSING_HISTORY:'ประวัติรับเข้าไม่ครบ',
+  NOT_DUE:'ยังไม่ถึงกำหนด', OTHER_YEAR:'วันนัดอยู่คนละปี',
+};
+const scoreText = value => value == null ? '—' : Number(value).toLocaleString('th-TH',{maximumFractionDigits:2});
+function evidenceUrl(value) {
+  try {
+    const url = new URL(value);
+    return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password ? url.href : '';
+  } catch { return ''; }
+}
+
+export function createSupplierReviews({state,$,$$,api,esc,formatDateOnly,formatDateTime,toast}) {
+  let overview;
+  let displayed;
+  let listRequest = 0;
+  let detailRequest = 0;
+
+  const date = value => value ? esc(formatDateOnly(value)) : '—';
+  const requestPath = (year,id) => '/api/supplier-reviews?' + new URLSearchParams({year,...(id ? {supplier_id:id} : {})});
+
+  function bind() {
+    const filters = $('#supplierReviewFilters');
+    filters.elements.year.value = new Intl.DateTimeFormat('en',{year:'numeric',timeZone:'Asia/Bangkok'}).format(new Date());
+    filters.addEventListener('submit',event => {event.preventDefault(); refresh();});
+    filters.elements.query.addEventListener('input',renderOverview);
+    filters.elements.scope.addEventListener('change',renderOverview);
+    $('#supplierReviewDialog').addEventListener('close',()=>{ if (!$('#supplierReviewDialog').open) { displayed=null; detailRequest++; } });
+  }
+
+  async function refresh() {
+    const request = ++listRequest;
+    const filters = $('#supplierReviewFilters');
+    $('#supplierReviewStatus').textContent = 'กำลังโหลดข้อมูล…';
+    overview = null;
+    $('#supplierReviewResults').replaceChildren();
+    try {
+      const result = await api(requestPath(filters.elements.year.value));
+      if (request !== listRequest) return;
+      overview = result;
+      renderOverview();
+    } catch (error) {
+      if (request === listRequest) $('#supplierReviewStatus').textContent = error.message;
+    }
+  }
+
+  function renderOverview() {
+    if (!overview) return;
+    const {year,rows} = overview;
+    const filters = $('#supplierReviewFilters');
+    const query = filters.elements.query.value.trim().toLocaleLowerCase();
+    const targets = rows.filter(row => filters.elements.scope.value === 'all' || row.po_count || row.status);
+    const visible = targets.filter(row => row.name.toLocaleLowerCase().includes(query));
+    const count = status => targets.filter(row => row.status === status).length;
+    $('#supplierReviewStatus').textContent = `ปี ${year} · แสดง ${visible.length} จาก ${targets.length} ผู้ขาย · ยังไม่เริ่ม ${count(null)} · ร่าง ${count('DRAFT')} · รออนุมัติ ${count('SUBMITTED')} · อนุมัติแล้ว ${count('APPROVED')}`;
+    $('#supplierReviewResults').innerHTML = visible.map(row => `
+      <article class="supplier-review-card">
+        <h3>${esc(row.name)}</h3>
+        <p>${statusLabels[row.status] || 'ยังไม่เริ่ม'} · ${row.po_count} PO
+        ${row.status === 'APPROVED' ? ' · ' + scoreText(row.final_score) + ' / 100' : ''}</p>
+        <button type="button" data-review-supplier="${esc(row.supplier_id)}">${row.status ? 'เปิดใบประเมิน' : 'เริ่มประเมิน'}</button>
+      </article>`).join('') || '<p>ไม่พบ Supplier ตามตัวกรอง</p>';
+    $$('[data-review-supplier]',$('#supplierReviewResults')).forEach(button =>
+      button.addEventListener('click',()=>openReview(year,button.dataset.reviewSupplier)));
+  }
+
+  async function openReview(year,id) {
+    const request = ++detailRequest;
+    const dialog = $('#supplierReviewDialog');
+    $('#supplierReviewTitle').textContent = 'ใบประเมินผู้ขาย';
+    $('#supplierReviewBody').textContent = 'กำลังโหลดข้อมูล…';
+    $('#supplierReviewError').textContent = '';
+    if (!dialog.open) dialog.showModal();
+    try {
+      const data = await api(requestPath(year,id));
+      if (request !== detailRequest) return;
+      displayed = data;
+      renderReview(data);
+    } catch (error) {
+      if (request === detailRequest) $('#supplierReviewError').textContent = error.message;
+    }
+  }
+
+  function deliveryEvidence(metrics) {
+    const {orders,otif,eligible,on_time,no_due_date,missing_history,lead_days,lead_samples,as_of} = metrics;
+    return `<section class="panel">
+      <h4>หลักฐานจาก PO และประวัติรับเข้า</h4>
+      <p>ส่งตรงเวลาและครบ ${on_time} จาก ${eligible} PO · ${otif == null ? 'ข้อมูลไม่พอคำนวณ' : scoreText(otif)+'%'}<br>
+      Lead Time เฉลี่ย ${scoreText(lead_days)} วัน จาก ${lead_samples} PO ที่รับครบ<br>
+      ไม่มีวันนัด ${no_due_date} PO · ประวัติรับเข้าไม่ครบ ${missing_history} PO · ข้อมูล ณ ${date(as_of)}</p>
+      ${orders.length ? `<details class="review-orders"><summary>ดูหลักฐาน ${orders.length} PO</summary>
+        <ul>${orders.map(order=>`<li><strong>${esc(order.po_no || order.pr_no)}</strong>${order.po_no ? ' · '+esc(order.pr_no) : ''}<br>
+        ออก PO ${date(order.issued_date)} · นัดส่ง ${date(order.expected_date)} · รับครบ ${date(order.received_date)}<br>
+        ${esc(deliveryLabels[order.result])}</li>`).join('')}</ul></details>` : '<p>ไม่พบ PO ในรอบประเมิน</p>'}
+    </section>`;
+  }
+
+  function evidenceFields(key,part={},editable) {
+    const link = evidenceUrl(part.link);
+    if (!editable) return `<p>คะแนน ${scoreText(part.score)} / 100</p>
+      ${part.note ? `<p class="review-note">${esc(part.note)}</p>` : ''}
+      ${link ? `<p><a href="${esc(link)}" target="_blank" rel="noopener noreferrer">เปิดลิงก์หลักฐาน</a></p>` : ''}`;
+    return `<label>คะแนน 0–100<input name="${key}_score" type="number" min="0" max="100" step="0.01" value="${esc(part.score ?? '')}"></label>
+      <label>หลักฐาน / เลขที่เอกสาร / เหตุการณ์<textarea name="${key}_note" maxlength="2500">${esc(part.note || '')}</textarea></label>
+      <label>ลิงก์หลักฐาน<input name="${key}_link" type="url" maxlength="2000" value="${esc(part.link || '')}"></label>`;
+  }
+
+  function reviewContent(data,editable) {
+    const {metrics,review} = data;
+    const form = review?.form || {};
+    const sections = criteria.map(([key,label,weight]) => `<section class="panel stack"><h4>${label} · ${weight}%</h4>
+      ${key === 'delivery' && metrics.otif != null
+        ? `<p>คะแนนจาก PO ${scoreText(metrics.otif)} / 100</p>`
+        : (key === 'delivery' ? '<p>ใช้หลักฐานการส่งมอบที่ตรวจสอบได้ หากยังไม่มีให้บันทึกร่าง</p>' : '') + evidenceFields(key,form.scores?.[key],editable)}</section>`).join('');
+    const outcome = editable ? `
+      <label>ข้อสรุป<select name="recommendation"><option value="">เลือกข้อสรุป</option>${Object.entries(recommendations).map(([key,label])=>`<option value="${key}"${key===form.recommendation?' selected':''}>${label}</option>`).join('')}</select></label>
+      <label>เหตุผล / แผนปรับปรุง<textarea name="summary" maxlength="4000">${esc(form.summary || '')}</textarea></label>
+      <label>ผู้รับผิดชอบติดตาม<input name="owner" maxlength="150" value="${esc(form.owner || '')}"></label>
+      <label>กำหนดติดตาม<input name="follow_up" type="date" value="${esc(form.follow_up || '')}"></label>` :
+      `<p>${recommendations[form.recommendation] || '—'}</p><p class="review-note">${esc(form.summary || '')}</p>
+       <p>ผู้รับผิดชอบ ${esc(form.owner || '—')} · กำหนดติดตาม ${date(form.follow_up)}</p>`;
+    return `<p><strong>${statusLabels[review?.status] || 'ร่าง'}</strong>${review?.final_score != null ? ' · คะแนนรวม '+scoreText(review.final_score)+' / 100' : ''}</p>
+      ${review?.submitted_at ? `<p>ส่งทบทวนโดย ${esc(review.submitted_by)} · ${esc(formatDateTime(review.submitted_at))}</p>` : ''}
+      ${review?.approved_at ? `<p>อนุมัติโดย ${esc(review.approved_by)} · ${esc(formatDateTime(review.approved_at))}</p>` : ''}
+      ${review?.review_note ? `<p class="review-note">เหตุผลที่ส่งกลับ ${esc(review.review_note)}</p>` : ''}
+      ${deliveryEvidence(metrics)}<div class="supplier-review-grid">${sections}</div>
+      <section class="panel stack"><h4>ข้อสรุปการประเมิน</h4>${outcome}</section>`;
+  }
+
+  function renderReview(data) {
+    const {review,can_edit:editable} = data;
+    const admin = state.user?.role === 'admin';
+    const reviewing = admin && review?.status === 'SUBMITTED';
+    const printable = admin && review?.status === 'APPROVED';
+    $('#supplierReviewTitle').textContent = `${data.supplier_name} · ปี ${data.year}`;
+    const host = $('#supplierReviewBody');
+    host.innerHTML = `<form id="annualReviewForm">${reviewContent(data,editable)}
+      ${reviewing ? '<label>เหตุผลเมื่อส่งกลับ<textarea name="return_note" maxlength="2500"></textarea></label>' : ''}
+      <div class="button-row end">
+      ${editable ? '<button name="action" value="save">บันทึกร่าง</button><button class="primary" name="action" value="submit">ส่งให้ Admin ทบทวน</button>' : ''}
+      ${reviewing ? '<button name="action" value="return">ส่งกลับแก้ไข</button><button class="primary" name="action" value="approve">อนุมัติ</button>' : ''}
+      ${printable ? '<button type="button" id="printSupplierReview" class="primary">พิมพ์ / Save PDF</button>' : ''}
+      </div></form>`;
+    $('#annualReviewForm').addEventListener('submit',event=>{
+      event.preventDefault();
+      const action = event.submitter?.value;
+      if (action) saveReview(data,event.currentTarget,action);
+    });
+    if (printable) $('#printSupplierReview').addEventListener('click',()=>printReview(data));
+  }
+
+  async function saveReview(data,form,action) {
+    const inputs = new FormData(form);
+    const buttonList = $$('button',form);
+    buttonList.forEach(button=>button.disabled=true);
+    $('#supplierReviewError').textContent = '';
+    const scores = Object.fromEntries(criteria.map(([key])=>{
+      const value = inputs.get(key+'_score');
+      return [key,{score:value == null || value === '' ? null : Number(value), note:inputs.get(key+'_note'),link:inputs.get(key+'_link')}];
+    }));
+    try {
+      await api(requestPath(data.year,data.supplier_id),{method:'PUT',body:{
+        action, revision:data.review?.revision || 0, note:inputs.get('return_note'),
+        form:{scores,recommendation:inputs.get('recommendation'),summary:inputs.get('summary'),owner:inputs.get('owner'),follow_up:inputs.get('follow_up')},
+      }});
+      if (displayed === data) await openReview(data.year,data.supplier_id);
+      refresh();
+      toast('บันทึกผลประเมินแล้ว');
+    } catch (error) {
+      if (displayed === data) $('#supplierReviewError').textContent = error.message;
+    } finally { buttonList.forEach(button=>button.disabled=false); }
+  }
+
+  function printReview(data) {
+    const win = window.open('','_blank');
+    if (!win) {toast('กรุณาอนุญาตให้เปิดหน้าต่างพิมพ์',true);return;}
+    win.document.write(`<!doctype html><html lang="th"><meta charset="utf-8">
+      <title>ประเมินผู้ขาย ${esc(data.supplier_name)} ${data.year}</title>
+      <style>body{font:14px system-ui;color:#182334;max-width:900px;margin:24px auto;padding:0 16px;overflow-wrap:anywhere}h4{margin:0}.panel{border:1px solid #dde5ef;padding:10px;margin:10px 0;break-inside:avoid}.review-note{white-space:pre-wrap}li{margin-bottom:6px;break-inside:avoid}.review-orders{break-inside:auto}.panel:has(.review-orders){break-inside:auto}@page{size:A4;margin:14mm}@media print{body{margin:0;padding:0}button{display:none}}</style>
+      <body><button onclick="window.print()">พิมพ์ / Save PDF</button><p>${esc(state.branding.lab_name)}</p>
+      <h1>ผลประเมินผู้ขายประจำปี ${data.year}</h1><h2>${esc(data.supplier_name)}</h2>${reviewContent(data,false)}</body></html>`);
+    win.document.close();
+    win.document.querySelectorAll('details').forEach(details=>details.open=true);
+    win.focus();
+  }
+
+  return {bind,refresh};
+}
