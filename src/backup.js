@@ -1,15 +1,15 @@
-export const BACKUP_TABLES=['machines','suppliers','items','stock_units','package_barcodes','movements','purchase_requisitions','purchase_requisition_items','settings','users','audit_logs','stock_operations','stock_operation_units','stock_counts','pr_delivery_terms','analytics_purchase_totals','pr_split_requests','pr_purchase_orders','supplier_reviews'];
+export const BACKUP_TABLES=['machines','suppliers','items','stock_units','package_barcodes','movements','purchase_requisitions','purchase_requisition_items','settings','users','audit_logs','stock_operations','stock_operation_units','stock_counts','pr_delivery_terms','analytics_purchase_totals','pr_split_requests','pr_purchase_orders','supplier_reviews','supplier_review_files'];
 const fail=message=>Object.assign(new Error(message),{status:400});
 export async function snapshot(env){
  // A single read batch gives all tables the same transactional snapshot.
  const results=await env.DB.batch(BACKUP_TABLES.map(table=>env.DB.prepare(`SELECT * FROM ${table}`)));
  const tables=Object.fromEntries(BACKUP_TABLES.map((table,i)=>[table,results[i].results||[]]));
- return {format:'medical-trend-stock-backup',version:4,exported_at:new Date().toISOString(),counts:Object.fromEntries(BACKUP_TABLES.map(t=>[t,tables[t].length])),tables};
+ return {format:'medical-trend-stock-backup',version:5,exported_at:new Date().toISOString(),counts:Object.fromEntries(BACKUP_TABLES.map(t=>[t,tables[t].length])),tables};
 }
 export function validateBackup(data){
  if(!data||!data.tables||typeof data.tables!=='object'||Array.isArray(data.tables))throw fail('ไฟล์ Backup ไม่ถูกต้อง');
- if(data.version!==undefined&&(data.format!=='medical-trend-stock-backup'||![2,3,4].includes(data.version)))throw fail('ไม่รองรับรูปแบบหรือเวอร์ชัน Backup นี้');
- const required=data.version===4?BACKUP_TABLES:data.version>=2?BACKUP_TABLES.filter(t=>t!=='supplier_reviews'&&(data.version===3||t!=='pr_purchase_orders')):['items','stock_units','package_barcodes','movements','purchase_requisitions','purchase_requisition_items','settings','users','audit_logs'];
+ if(data.version!==undefined&&(data.format!=='medical-trend-stock-backup'||![2,3,4,5].includes(data.version)))throw fail('ไม่รองรับรูปแบบหรือเวอร์ชัน Backup นี้');
+ const required=data.version>=2?BACKUP_TABLES.filter(table=>data.version>=({pr_purchase_orders:3,supplier_reviews:4,supplier_review_files:5}[table]||2)):['items','stock_units','package_barcodes','movements','purchase_requisitions','purchase_requisition_items','settings','users','audit_logs'];
  for(const table of required)if(!Array.isArray(data.tables[table]))throw fail(`ไฟล์ Backup ไม่ครบ: ไม่มีตาราง ${table}`);
  for(const [table,rows] of Object.entries(data.tables)){
   if(!BACKUP_TABLES.includes(table))throw fail(`ไม่รองรับตาราง ${table}`);

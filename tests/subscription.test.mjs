@@ -518,7 +518,7 @@ test('full backups round-trip 21,000 stock rows; invalid backups leave the datab
  const {restoreInserts}=await import('../src/backup.js');
  const rows=Array.from({length:21000},(_,i)=>({barcode:`BACKUP-LARGE-${i}`,item_id:'shared-id',reagent_name:'Backup test',lot:'BULK',expiry_date:'2030-12-31',received_at:time,sub_unit:'ขวด',status:'IN_STOCK'}));
  await aDb.batch(await restoreInserts({DB:aDb},{stock_units:rows}));
- const backup=await tenantRequest('tenant-a','/api/backup',{cookie});assert.equal(backup.status,200);assert.equal(backup.data.version,4);assert.ok(backup.data.counts.stock_units>=21000);assert.ok(Array.isArray(backup.data.tables.pr_split_requests));
+ const backup=await tenantRequest('tenant-a','/api/backup',{cookie});assert.equal(backup.status,200);assert.equal(backup.data.version,5);assert.ok(backup.data.counts.stock_units>=21000);assert.ok(Array.isArray(backup.data.tables.pr_split_requests));
  const staff=(await tenantRequest('tenant-a','/api/login',{method:'POST',body:{username:'wf-staff',password}})).cookie;
  assert.equal((await tenantRequest('tenant-a','/api/backup',{cookie:staff})).status,403);
  for(const alter of [data=>delete data.tables.stock_units,data=>data.counts.items++,data=>data.tables.items[0]['invalid_column']=1]){
@@ -720,14 +720,18 @@ test('annual supplier review uses delivery history, locks approved evidence and 
   assert.equal(preview.data.metrics.orders.find(row=>row.po_no==='PO-late').received_date,'2025-01-11');
   assert.equal(preview.data.metrics.orders.find(row=>row.po_no==='PO-partial').result,'OUTSTANDING');
   const form={
-    scores:{quality:{score:90,note:'QC check'},commercial:{score:80,link:'https://example.com/quote'},service:{score:100,note:'Support log'}},
+    scores:{quality:{score:90},commercial:{score:80,link:'https://example.com/quote'},service:{score:100,note:'Support log'}},
     recommendation:'CONTINUE',summary:'Keep the vendor',
   };
   assert.equal((await put({action:'submit',revision:0,form:{}})).status,400);
-  const draft=await put({action:'save',revision:0,form});
+  const pdf={name:'หลักฐานคุณภาพ.pdf',type:'application/pdf',base64:btoa('%PDF-1.4\n%%EOF')};
+  const image={name:'delivery.png',type:'image/png',base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX2cAAAAASUVORK5CYII='};
+  assert.equal((await put({action:'save',revision:0,form,attachments:{quality:{...pdf,type:'image/png'}}})).status,400);
+  const draft=await put({action:'save',revision:0,form,attachments:{quality:pdf,delivery:image}});
   assert.equal(draft.data.review.status,'DRAFT');
   assert.equal((await put({action:'save',revision:0,form})).status,409);
-  assert.equal((await put({action:'submit',revision:1,form})).data.review.status,'SUBMITTED');
+  assert.equal((await put({action:'submit',revision:1,form,attachments:{quality:null}})).status,400);
+  assert.equal((await put({action:'submit',revision:1,form,attachments:{delivery:null}})).data.review.status,'SUBMITTED');
   assert.equal((await put({action:'approve',revision:2})).status,403);
   await aDb.prepare("UPDATE pr_delivery_terms SET expected_date='2025-01-12' WHERE pr_id='review-late'").run();
   assert.equal((await put({action:'approve',revision:2},admin)).status,409);
@@ -736,14 +740,24 @@ test('annual supplier review uses delivery history, locks approved evidence and 
   const approved=await put({action:'approve',revision:4},admin);
   assert.equal(approved.data.review.status,'APPROVED');
   assert.equal(approved.data.review.final_score,81.33);
-  assert.equal((await put({action:'save',revision:5,form},admin)).status,409);
+  assert.equal((await put({action:'save',revision:5,form,attachments:{quality:null}},admin)).status,409);
+  const download='https://tenant-a.example/api/supplier-reviews/file?year=2025&supplier_id='+supplier;
+  const file=await mf.dispatchFetch(download+'&criterion=quality',{headers:{cookie:staff}});
+  assert.equal(file.status,200);
+  assert.equal(file.headers.get('content-type'),'application/pdf');
+  assert.match(file.headers.get('content-disposition'),/^attachment;/);
+  assert.equal(await file.text(),atob(pdf.base64));
+  assert.equal((await mf.dispatchFetch(download+'&criterion=delivery',{headers:{cookie:staff}})).status,404);
+  assert.equal((await mf.dispatchFetch(download+'&criterion=quality')).status,401);
   await aDb.prepare("UPDATE suppliers SET name='Vendor Renamed' WHERE supplier_id=?").bind(supplier).run();
   await aDb.prepare("UPDATE pr_delivery_terms SET expected_date='2025-01-02' WHERE pr_id='review-late'").run();
   const historic=await get();
   assert.equal(historic.data.supplier_name,'Annual Review Vendor');
   assert.equal(historic.data.metrics.on_time,2);
+  assert.deepEqual(historic.data.attachments,[{criterion:'quality',file_name:pdf.name}]);
   assert.equal((await get(base.replace('2025','2024'))).data.rows.find(row=>row.supplier_id===supplier).status,null);
   assert.equal((await aDb.prepare("SELECT COUNT(*) n FROM audit_logs WHERE target_id=? AND action='SUPPLIER_REVIEW_APPROVE'").bind('2025/'+supplier).first()).n,1);
   const backup=await tenantRequest('tenant-a','/api/backup',{cookie:admin});
   assert.equal(backup.data.tables.supplier_reviews.find(row=>row.supplier_id===supplier).status,'APPROVED');
+  assert.equal(backup.data.tables.supplier_review_files.find(row=>row.supplier_id===supplier).file_base64,pdf.base64);
 });

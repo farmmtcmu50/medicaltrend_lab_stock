@@ -1,4 +1,4 @@
-import { supplierReviewApi } from './supplier-reviews.js';
+import { supplierReviewApi, supplierReviewFile } from './supplier-reviews.js';
 import { issuePurchaseOrder, purchaseOrderFile, backOrders } from './procurement.js';
 import { executiveSummary } from './executive.js';
 import { exportWorkbook } from './export-xlsx.js';
@@ -73,6 +73,7 @@ async function api(request, env) {
     }
     throw httpError('Method not allowed',405);
   }
+  if (method === 'GET' && path === '/supplier-reviews/file') return supplierReviewFile(env,url.searchParams);
   if (path === '/supplier-reviews') return json(await supplierReviewApi(request,env,user,readBody),200,{'cache-control':'no-store'});
   if(method==='GET'&&path==='/reports/executive'){await requireAdmin(user);return json(await executiveSummary(env,url.searchParams),200,{"cache-control":"no-store"});}
   if(method==='PUT'&&/^\/purchase-requisitions\/[^/]+\/po$/.test(path))return json(await issuePurchaseOrder(request,env,user,readBody));
@@ -955,7 +956,7 @@ async function replaceTables(env, tables) {
     tables.machines=[...names.values()].map(name=>({machine_id:crypto.randomUUID(),name,is_active:1,created_at:now(),updated_at:now()}));
   }
   const inserts=await restoreInserts(env,tables);
-  const stmts = ["supplier_reviews","pr_purchase_orders","item_imports","pr_split_requests","analytics_purchase_totals","pr_delivery_terms","stock_operation_units","stock_counts","stock_operations","workflow_guards","audit_logs","purchase_requisition_items","purchase_requisitions","movements","stock_units","package_barcodes","items","suppliers","machines","settings","users"].map(table=>env.DB.prepare(`DELETE FROM ${table}`));
+  const stmts = ["supplier_review_files","supplier_reviews","pr_purchase_orders","item_imports","pr_split_requests","analytics_purchase_totals","pr_delivery_terms","stock_operation_units","stock_counts","stock_operations","workflow_guards","audit_logs","purchase_requisition_items","purchase_requisitions","movements","stock_units","package_barcodes","items","suppliers","machines","settings","users"].map(table=>env.DB.prepare(`DELETE FROM ${table}`));
   stmts.push(...inserts);
   await env.DB.batch(stmts);
 }

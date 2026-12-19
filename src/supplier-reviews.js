@@ -109,7 +109,56 @@ function textField(value, max) {
   return value.trim();
 }
 
-function cleanForm(input, complete) {
+const fileExtensions = {
+  'application/pdf':'pdf', 'image/png':'png', 'image/jpeg':'jpg', 'image/webp':'webp',
+};
+
+function cleanFiles(input = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw fail('ข้อมูลไฟล์หลักฐานไม่ถูกต้อง');
+  const changes = new Map();
+  for (const [key,file] of Object.entries(input)) {
+    if (!Object.hasOwn(REVIEW_CRITERIA,key)) throw fail('เกณฑ์ของไฟล์หลักฐานไม่ถูกต้อง');
+    if (file === null) { changes.set(key,null); continue; }
+    const name = textField(file?.name,200);
+    const type = file?.type;
+    const content = file?.base64;
+    if (!name || !Object.hasOwn(fileExtensions,type) || typeof content !== 'string' ||
+      content.length > 1398104 || !/^[A-Za-z0-9+/]+={0,2}$/.test(content)) {
+      throw fail('ไฟล์หลักฐานต้องเป็น PDF, PNG, JPG หรือ WebP ขนาดไม่เกิน 1 MB');
+    }
+    let bytes;
+    try { bytes = atob(content); } catch { throw fail('ไฟล์หลักฐานไม่ถูกต้อง'); }
+    if (bytes.length > 1048576) throw fail('ไฟล์หลักฐานใหญ่เกิน 1 MB');
+    const valid = type === 'application/pdf' ? bytes.startsWith('%PDF-') :
+      type === 'image/png' ? bytes.startsWith('\x89PNG\r\n\x1a\n') :
+      type === 'image/jpeg' ? bytes.startsWith('\xff\xd8\xff') :
+      bytes.startsWith('RIFF') && bytes.slice(8,12) === 'WEBP';
+    if (!valid) throw fail('ชนิดไฟล์หลักฐานไม่ตรงกับข้อมูลไฟล์');
+    changes.set(key,{name,type,content});
+  }
+  return changes;
+}
+
+export async function supplierReviewFile(env, params) {
+  const year = reviewYear(params.get('year'));
+  const criterion = params.get('criterion');
+  if (!Object.hasOwn(REVIEW_CRITERIA,criterion)) throw fail('เกณฑ์ของไฟล์หลักฐานไม่ถูกต้อง');
+  const file = await env.DB.prepare(`
+    SELECT file_name,file_type,file_base64 FROM supplier_review_files
+    WHERE review_year=? AND supplier_id=? AND criterion=?
+  `).bind(year,params.get('supplier_id') || '',criterion).first();
+  if (!file) throw fail('ไม่พบไฟล์หลักฐาน',404);
+  const extension = fileExtensions[file.file_type];
+  const filename = encodeURIComponent(file.file_name).replace(/[!'()*]/g,char=>'%'+char.charCodeAt(0).toString(16));
+  return new Response(Uint8Array.from(atob(file.file_base64),char=>char.charCodeAt(0)),{headers:{
+    'content-type': extension ? file.file_type : 'application/octet-stream',
+    'content-disposition': `attachment; filename="evidence.${extension || 'bin'}"; filename*=UTF-8''${filename}`,
+    'cache-control':'no-store',
+    'x-content-type-options':'nosniff',
+  }});
+}
+
+function cleanForm(input, complete, files) {
   const scores = {};
   for (const key of Object.keys(REVIEW_CRITERIA)) {
     const part = input?.scores?.[key];
@@ -122,7 +171,7 @@ function cleanForm(input, complete) {
       try { url = new URL(link); } catch { throw fail('ลิงก์หลักฐานไม่ถูกต้อง'); }
       if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw fail('ลิงก์หลักฐานต้องเป็น HTTP หรือ HTTPS');
     }
-    if (complete && key !== 'delivery' && (score === null || (!note && !link))) throw fail('กรอกคะแนนและหลักฐานให้ครบทั้งสามหมวด');
+    if (complete && key !== 'delivery' && (score === null || (!note && !link && !files.has(key)))) throw fail('กรอกคะแนนและหลักฐานให้ครบทั้งสามหมวด');
     scores[key] = {score, note, link};
   }
   const recommendation = textField(input?.recommendation, 30);
@@ -146,9 +195,12 @@ export async function supplierReviewApi(request, env, user, readBody) {
   const row = await select();
   const supplier = await db.prepare('SELECT name FROM suppliers WHERE supplier_id=? AND is_placeholder=0').bind(id).first();
   if (!row && !supplier) throw fail('ไม่พบ Supplier',404);
+  const {results: attachments} = await db.prepare(
+    'SELECT criterion,file_name FROM supplier_review_files WHERE review_year=? AND supplier_id=?'
+  ).bind(year,id).all();
   if (request.method === 'GET') {
     const review = publicReview(row);
-    return {year, supplier_id:id, supplier_name:review?.supplier_name || supplier.name, review,
+    return {year, supplier_id:id, supplier_name:review?.supplier_name || supplier.name, review, attachments,
       metrics: review?.metrics || await deliveryMetrics(env,id,year),
       can_edit: !row || (row.status === 'DRAFT' && (row.created_by === user.username || user.role === 'admin'))};
   }
@@ -161,11 +213,18 @@ export async function supplierReviewApi(request, env, user, readBody) {
   const editing = action === 'save' || action === 'submit';
   if (editing && row && row.created_by !== user.username && user.role !== 'admin') throw fail('เฉพาะผู้สร้างหรือ Admin แก้ไขแบบประเมินได้',403);
   if (current !== (editing ? 'DRAFT' : 'SUBMITTED') || body.revision !== (row?.revision || 0)) throw fail('ข้อมูลเปลี่ยนแล้ว กรุณาเปิดใบประเมินใหม่',409);
-  const form = editing ? cleanForm(body.form,action === 'submit') : cleanForm(JSON.parse(row.form_json),action === 'approve');
+  const fileChanges = editing ? cleanFiles(body.attachments) : new Map();
+  const files = new Set(attachments.map(file=>file.criterion));
+  for (const [key,file] of fileChanges) {
+    if (file) files.add(key);
+    else files.delete(key);
+  }
+  const form = editing ? cleanForm(body.form,action === 'submit',files) :
+    cleanForm(JSON.parse(row.form_json),action === 'approve',files);
   const status = {save:'DRAFT',submit:'SUBMITTED',approve:'APPROVED',return:'DRAFT'}[action];
   const metrics = ['submit','approve'].includes(action) ? await deliveryMetrics(env,id,year) : null;
   const manualDelivery = form.scores.delivery;
-  if (metrics?.otif === null && (manualDelivery.score === null || (!manualDelivery.note && !manualDelivery.link))) {
+  if (metrics?.otif === null && (manualDelivery.score === null || (!manualDelivery.note && !manualDelivery.link && !files.has('delivery')))) {
     throw fail('ข้อมูล PO ไม่พอ กรุณากรอกคะแนนส่งมอบพร้อมหลักฐานที่ตรวจสอบได้');
   }
   const score = metrics ? Math.round(Object.entries(REVIEW_CRITERIA).reduce((sum,[key,weight]) => {
@@ -198,10 +257,32 @@ export async function supplierReviewApi(request, env, user, readBody) {
     VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(review_year,supplier_id) DO NOTHING
   `).bind(id,year,supplier.name,status,formJson,snapshot,score,user.username,stamp,
     action === 'submit' ? user.username : null,action === 'submit' ? stamp : null);
-  const [result] = await db.batch([write, db.prepare(`
+  const operationId = crypto.randomUUID();
+  // Guard the file mutations and audit against a stale review revision in the same batch.
+  const statements = [
+    write,
+    db.prepare('INSERT INTO workflow_guards(operation_id,ok) VALUES(?,changes()=1)').bind(operationId),
+  ];
+  for (const [key,file] of fileChanges) {
+    statements.push(file ? db.prepare(`
+      INSERT INTO supplier_review_files(review_year,supplier_id,criterion,file_name,file_type,file_base64)
+      VALUES(?,?,?,?,?,?) ON CONFLICT(review_year,supplier_id,criterion) DO UPDATE
+      SET file_name=excluded.file_name,file_type=excluded.file_type,file_base64=excluded.file_base64
+    `).bind(year,id,key,file.name,file.type,file.content) : db.prepare(
+      'DELETE FROM supplier_review_files WHERE review_year=? AND supplier_id=? AND criterion=?'
+    ).bind(year,id,key));
+  }
+  statements.push(db.prepare(`
     INSERT INTO audit_logs(audit_id,timestamp,username,action,target_type,target_id,result,details)
-    SELECT ?,?,?,?,'supplier_review',?,'SUCCESS',? WHERE changes()=1
-  `).bind(crypto.randomUUID(),stamp,user.username,'SUPPLIER_REVIEW_'+action.toUpperCase(),`${year}/${id}`,JSON.stringify({status,score}))]);
-  if (result.meta.changes !== 1) throw fail('ข้อมูลเปลี่ยนแล้ว กรุณาเปิดใบประเมินใหม่',409);
+    VALUES(?,?,?,?,'supplier_review',?,'SUCCESS',?)
+  `).bind(operationId,stamp,user.username,'SUPPLIER_REVIEW_'+action.toUpperCase(),`${year}/${id}`,
+    JSON.stringify({status,score,attachment_changes:[...fileChanges.keys()]})));
+  statements.push(db.prepare('DELETE FROM workflow_guards WHERE operation_id=?').bind(operationId));
+  try {
+    await db.batch(statements);
+  } catch (error) {
+    if (/CHECK constraint failed: ok/.test(String(error))) throw fail('ข้อมูลเปลี่ยนแล้ว กรุณาเปิดใบประเมินใหม่',409);
+    throw error;
+  }
   return {ok:true, review:publicReview(await select())};
 }

@@ -112,13 +112,27 @@ export function createSupplierReviews({state,$,$$,api,esc,formatDateOnly,formatD
       <label>ลิงก์หลักฐาน<input name="${key}_link" type="url" maxlength="2000" value="${esc(part.link || '')}"></label>`;
   }
 
+  function attachmentFields(data,key,editable) {
+    const file = (data.attachments || []).find(attachment=>attachment.criterion === key);
+    const params = new URLSearchParams({year:data.year,supplier_id:data.supplier_id,criterion:key});
+    const link = file ? `<p>ไฟล์หลักฐาน <a href="${esc(location.origin+'/api/supplier-reviews/file?'+params)}">${esc(file.file_name)}</a></p>` : '';
+    if (!editable) return link;
+    return `${link}
+      <label>${file ? 'เลือกไฟล์ใหม่เพื่อแทนไฟล์เดิม' : 'แนบไฟล์หลักฐาน'}
+        <input name="${key}_file" type="file" accept="application/pdf,image/png,image/jpeg,image/webp">
+        <small class="field-note">PDF, PNG, JPG หรือ WebP · 1 ไฟล์ต่อเกณฑ์ · ไม่เกิน 1 MB</small>
+      </label>
+      ${file ? `<label class="review-remove-file"><input name="${key}_remove_file" type="checkbox"> ลบไฟล์เดิมเมื่อบันทึก</label>` : ''}`;
+  }
+
   function reviewContent(data,editable) {
     const {metrics,review} = data;
     const form = review?.form || {};
     const sections = criteria.map(([key,label,weight]) => `<section class="panel stack"><h4>${label} · ${weight}%</h4>
       ${key === 'delivery' && metrics.otif != null
         ? `<p>คะแนนจาก PO ${scoreText(metrics.otif)} / 100</p>`
-        : (key === 'delivery' ? '<p>ใช้หลักฐานการส่งมอบที่ตรวจสอบได้ หากยังไม่มีให้บันทึกร่าง</p>' : '') + evidenceFields(key,form.scores?.[key],editable)}</section>`).join('');
+        : (key === 'delivery' ? '<p>ใช้หลักฐานการส่งมอบที่ตรวจสอบได้ หากยังไม่มีให้บันทึกร่าง</p>' : '') + evidenceFields(key,form.scores?.[key],editable)}
+      ${attachmentFields(data,key,editable)}</section>`).join('');
     const outcome = editable ? `
       <label>ข้อสรุป<select name="recommendation"><option value="">เลือกข้อสรุป</option>${Object.entries(recommendations).map(([key,label])=>`<option value="${key}"${key===form.recommendation?' selected':''}>${label}</option>`).join('')}</select></label>
       <label>เหตุผล / แผนปรับปรุง<textarea name="summary" maxlength="4000">${esc(form.summary || '')}</textarea></label>
@@ -166,8 +180,27 @@ export function createSupplierReviews({state,$,$$,api,esc,formatDateOnly,formatD
       return [key,{score:value == null || value === '' ? null : Number(value), note:inputs.get(key+'_note'),link:inputs.get(key+'_link')}];
     }));
     try {
+      const attachments = {};
+      if (action === 'save' || action === 'submit') {
+        for (const [key,label] of criteria) {
+          const field = form.elements.namedItem(key+'_file');
+          const file = field.files[0];
+          if (file) {
+            if (!file.size || file.size > 1048576) throw new Error(label+' ต้องแนบไฟล์ขนาดไม่เกิน 1 MB');
+            const base64 = (await new Promise((resolve,reject)=>{
+              const reader = new FileReader();
+              reader.onload = ()=>resolve(String(reader.result).split(',')[1]);
+              reader.onerror = ()=>reject(new Error('อ่านไฟล์หลักฐานไม่สำเร็จ'));
+              reader.readAsDataURL(file);
+            }));
+            attachments[key] = {name:file.name,type:file.type,base64};
+          } else if (inputs.has(key+'_remove_file')) {
+            attachments[key] = null;
+          }
+        }
+      }
       await api(requestPath(data.year,data.supplier_id),{method:'PUT',body:{
-        action, revision:data.review?.revision || 0, note:inputs.get('return_note'),
+        action, revision:data.review?.revision || 0, note:inputs.get('return_note'), attachments,
         form:{scores,recommendation:inputs.get('recommendation'),summary:inputs.get('summary'),owner:inputs.get('owner'),follow_up:inputs.get('follow_up')},
       }});
       if (displayed === data) await openReview(data.year,data.supplier_id);

@@ -1079,3 +1079,8 @@ th[data-key="select"] { width:44px; min-width:44px; }
 .review-orders summary { cursor: pointer; color: var(--primary-dark); }
 .review-orders li { margin: 8px 0; }
 .review-note { white-space: pre-wrap; }
+#supplierReviewDialog .review-remove-file {
+  display: flex;
+  align-items: center;
+}
+#supplierReviewDialog .review-remove-file input { width: auto; min-height: auto; }
