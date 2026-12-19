@@ -7,11 +7,17 @@ export async function resolveSupplier(env,body,previous=null){
 }
 export async function supplierApi(request,env,user,helpers){
  const url=new URL(request.url),path=url.pathname,method=request.method;
+ const admin=user.role==='admin';
+ const project=row=>{
+  if(admin)return row;
+  const {contact_name,phone,email,address,note,created_at,updated_at,...safe}=row;
+  return safe;
+ };
  if(method==='GET'&&path==='/api/suppliers'){
-  if(url.searchParams.get('master')==='1')return {ok:true,rows:(await env.DB.prepare('SELECT * FROM suppliers ORDER BY is_placeholder DESC,is_active DESC,name').all()).results};
+  if(url.searchParams.get('master')==='1')return {ok:true,rows:(await env.DB.prepare('SELECT * FROM suppliers ORDER BY is_placeholder DESC,is_active DESC,name').all()).results.map(project)};
   const q='%'+(url.searchParams.get('q')||'').trim()+'%';
-  const rows=await env.DB.prepare(`SELECT v.*,COALESCE(i.item_count,0) item_count,COALESCE(s.stock_items,0) stock_items,COALESCE(s.stock_lots,0) stock_lots FROM suppliers v LEFT JOIN (SELECT supplier_id,COUNT(*) item_count FROM items WHERE is_deleted=0 GROUP BY supplier_id) i ON i.supplier_id=v.supplier_id LEFT JOIN (SELECT supplier_id,COUNT(DISTINCT item_id) stock_items,COUNT(DISTINCT item_id||char(0)||lot||char(0)||expiry_date) stock_lots FROM stock_units WHERE status='IN_STOCK' GROUP BY supplier_id) s ON s.supplier_id=v.supplier_id WHERE v.name LIKE ? OR v.contact_name LIKE ? OR v.phone LIKE ? ORDER BY v.is_placeholder DESC,v.is_active DESC,v.name`).bind(q,q,q).all();
-  return {ok:true,rows:rows.results};
+  const rows=await env.DB.prepare(`SELECT v.*,COALESCE(i.item_count,0) item_count,COALESCE(s.stock_items,0) stock_items,COALESCE(s.stock_lots,0) stock_lots FROM suppliers v LEFT JOIN (SELECT supplier_id,COUNT(*) item_count FROM items WHERE is_deleted=0 GROUP BY supplier_id) i ON i.supplier_id=v.supplier_id LEFT JOIN (SELECT supplier_id,COUNT(DISTINCT item_id) stock_items,COUNT(DISTINCT item_id||char(0)||lot||char(0)||expiry_date) stock_lots FROM stock_units WHERE status='IN_STOCK' GROUP BY supplier_id) s ON s.supplier_id=v.supplier_id WHERE v.name LIKE ? OR (?=1 AND (v.contact_name LIKE ? OR v.phone LIKE ?)) ORDER BY v.is_placeholder DESC,v.is_active DESC,v.name`).bind(q,admin?1:0,q,q).all();
+  return {ok:true,rows:rows.results.map(project)};
  }
  if(method==='GET'&&/^\/api\/suppliers\/[^/]+$/.test(path)){
   const id=decodeURIComponent(path.split('/').at(-1)),supplier=await env.DB.prepare('SELECT * FROM suppliers WHERE supplier_id=?').bind(id).first();
@@ -21,7 +27,7 @@ export async function supplierApi(request,env,user,helpers){
    env.DB.prepare("SELECT item_id,reagent_name,machine,lot,expiry_date,sub_unit,COUNT(*) quantity,MIN(supplier_verified) verified FROM stock_units WHERE supplier_id=? AND status='IN_STOCK' GROUP BY item_id,reagent_name,machine,lot,expiry_date,sub_unit ORDER BY expiry_date,reagent_name").bind(id),
    env.DB.prepare("SELECT item_id,reagent_name,machine,sub_unit,COUNT(*) received_qty,MIN(supplier_verified) verified FROM stock_units WHERE supplier_id=? AND status<>'VOID' GROUP BY item_id,reagent_name,machine,sub_unit ORDER BY reagent_name").bind(id)
   ]);
-  return {ok:true,supplier,items:items.results,stock:stock.results,purchased:purchased.results};
+  return {ok:true,supplier:project(supplier),items:items.results,stock:stock.results,purchased:purchased.results};
  }
  if(method==='DELETE'&&/^\/api\/suppliers\/[^/]+$/.test(path)){
   if(user.role!=='admin')throw fail('ต้องใช้สิทธิ์ผู้ดูแลเพื่อลบ Supplier',403);

@@ -343,8 +343,7 @@ async function refreshSettings() {
     Items: res.info.items,
     "Stock Units": res.info.stock_units,
     "Main QR": res.info.packages,
-    "Active Users": res.info.active_users,
-    "Audit Logs": res.info.audit_logs,
+    ...(canViewPrices() ? {"Active Users":res.info.active_users,"Audit Logs":res.info.audit_logs} : {}),
   }).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
 }
 
@@ -668,7 +667,7 @@ async function refreshReport(e) {
 function reportColumns(reportType) {
   const columns = [
     ["timestamp", "เวลา"], ["type_label", "ประเภท"], ["reagent_name", "ชื่อ"], ["lot", "Lot"],
-    ["barcode", "QR code"], ["quantity_sub", "จำนวน"], ["display_unit", "หน่วย"], ["operator_username", "ผู้ทำรายการ"], ["operator_note", "Note"],
+    ["barcode", "QR code"], ["quantity_sub", "จำนวน"], ["display_unit", "หน่วย"], ["operator_username", "ผู้ทำรายการ"], ...(canViewPrices() ? [["operator_note", "Note"]] : []),
   ];
   return reportType === "receive" ? columns.filter(([key]) => key !== "barcode") : columns;
 }
@@ -728,7 +727,7 @@ function printReport() {
       ${showBarcode ? `<td>${esc(row.barcode)}</td>` : ""}
       <td>${esc(row.quantity_sub)} ${esc(row.display_unit||"")}</td>
       <td>${esc(row.operator_username)}</td>
-      <td>${esc(row.operator_note)}</td>
+      ${canViewPrices() ? `<td>${esc(row.operator_note)}</td>` : ""}
     </tr>`).join("");
   const barcodeHeader = showBarcode ? "<th>QR code</th>" : "";
   const win = window.open("", "_blank");
@@ -745,7 +744,7 @@ function printReport() {
     <button onclick="window.print()">พิมพ์รายงาน</button>
     <header><img src="${esc(logoSrc)}" alt=""><div><h1>${title}</h1><p>${esc(labName)}</p><p>ช่วงวันที่ ${esc(meta.from || "")} ถึง ${esc(meta.to || "")}</p></div></header>
     <div class="summary"><span>จำนวนรายการ: ${esc(meta.summary?.rows || 0)}</span><span>ผลรวมแยกหน่วย (ไม่รวมรายการที่กลับแล้ว): ${esc(Object.entries(meta.summary?.totals_by_unit||{}).map(([unit,qty])=>`${qty} ${unit}`).join(" / "))}</span><span>จำนวนชนิดสินค้า: ${esc(meta.summary?.items || 0)}</span></div>
-    <table><thead><tr><th>เวลา</th><th>ประเภท</th><th>ชื่อ</th><th>Lot</th>${barcodeHeader}<th>จำนวน / หน่วย</th><th>ผู้ทำรายการ</th><th>Note</th></tr></thead><tbody>${rows}</tbody></table>
+    <table><thead><tr><th>เวลา</th><th>ประเภท</th><th>ชื่อ</th><th>Lot</th>${barcodeHeader}<th>จำนวน / หน่วย</th><th>ผู้ทำรายการ</th>${canViewPrices() ? "<th>Note</th>" : ""}</tr></thead><tbody>${rows}</tbody></table>
     </body></html>`);
   win.document.close();
 }
@@ -1095,6 +1094,7 @@ function editPurchaseRequisition(prId) {
   form.department.value = row.department || "Laboratory";
   state.prRows = (row.items || []).map((item) => ({
     id: nextClientId("PRE"),
+    line_id: item.line_id,
     item_id: item.item_id || "",
     name: item.item_name || "",
     supplier: item.supplier || "",
@@ -1944,7 +1944,7 @@ async function refreshOperations(append=false){
  const res=await api('/api/operations'+(append&&workflowUi.cursor?`?before=${encodeURIComponent(workflowUi.cursor)}`:''));
  workflowUi.operations=append?[...workflowUi.operations,...res.rows]:res.rows;workflowUi.cursor=res.next_cursor;
  $('#moreOperationsBtn').hidden=!res.next_cursor;
- renderTable($('#operationsTable'),[['created_at','เวลา'],['kind','ประเภท'],['reagent_name','สินค้า'],['lot','Lot'],['quantity','จำนวน'],['unit','หน่วย'],['username','ผู้ทำรายการ'],['reason','เหตุผล'],['operation_id','รหัสรายการ'],['action','การดำเนินการ']],workflowUi.operations,{
+ renderTable($('#operationsTable'),[['created_at','เวลา'],['kind','ประเภท'],['reagent_name','สินค้า'],['lot','Lot'],['quantity','จำนวน'],['unit','หน่วย'],['username','ผู้ทำรายการ'],...(canViewPrices()?[['reason','เหตุผล']]:[]),['operation_id','รหัสรายการ'],['action','การดำเนินการ']],workflowUi.operations,{
   kind:workflowTypeLabel,
   action:(_,row)=>`<button data-detail-operation="${esc(row.operation_id)}">ดู QR</button>`+(row.reversed_by?'กลับรายการแล้ว':state.user.role==='admin'&&['RECEIVE','CONSUME','DISPOSE','ADJUSTMENT'].includes(row.kind)?`<button data-reverse-operation="${esc(row.operation_id)}">กลับรายการ</button>`:''),
  });
@@ -1966,7 +1966,7 @@ async function refreshCounts(){
  else $('#countItemSearch').value=countItemLabel(selected);
  await refreshCountLots();
  const res=await api('/api/stock-counts');workflowUi.counts=res.rows;
- renderTable($('#countsTable'),[['created_at','วันที่นับ'],['reagent_name','สินค้า'],['lot','Lot'],['expiry_date','หมดอายุ'],['system_qty','ยอดระบบ ณ ตอนนับ'],['counted_qty','นับจริง'],['difference','ผลต่าง'],['unit','หน่วย'],['reason','เหตุผล'],['status','สถานะ'],['approved_by','ผู้ยืนยัน'],['actions','ยืนยัน']],res.rows.map(row=>({...row,difference:row.counted_qty-row.system_qty})),{
+ renderTable($('#countsTable'),[['created_at','วันที่นับ'],['reagent_name','สินค้า'],['lot','Lot'],['expiry_date','หมดอายุ'],['system_qty','ยอดระบบ ณ ตอนนับ'],['counted_qty','นับจริง'],['difference','ผลต่าง'],['unit','หน่วย'],...(canViewPrices()?[['reason','เหตุผล']]:[]),['status','สถานะ'],['approved_by','ผู้ยืนยัน'],['actions','ยืนยัน']],res.rows.map(row=>({...row,difference:row.counted_qty-row.system_qty})),{
   status:(value,row)=>row.status==='APPROVED'?`ยืนยันแล้ว${row.reversed_by?' (กลับรายการแล้ว)':''}`:'รอยืนยัน',
   actions:(_,row)=>state.user.role==='admin'&&row.status==='PENDING'?`<button data-approve-count="${esc(row.count_id)}">ตรวจผลต่าง / ยืนยัน</button>`:'',
  });
@@ -2136,7 +2136,7 @@ async function refreshSuppliers(){
  const response=await api('/api/suppliers');state.suppliers=response.rows;renderSupplierOptions();
  const q=$('#supplierSearch').value.trim().toLowerCase();
  const rows=response.rows.filter(s=>[s.name,s.contact_name,s.phone,s.email].some(v=>String(v||'').toLowerCase().includes(q)));
- renderTable($('#suppliersTable'),[['name','Supplier'],['contact_name','ผู้ติดต่อ'],['phone','โทรศัพท์'],['email','อีเมล'],['item_count','รายการสินค้าที่ผูก'],['stock_items','รายการที่มี Stock'],['stock_lots','Lot ใน Stock'],['is_active','สถานะ'],['actions','จัดการ']],rows,{
+ renderTable($('#suppliersTable'),[['name','Supplier'],...(canViewPrices()?[['contact_name','ผู้ติดต่อ'],['phone','โทรศัพท์'],['email','อีเมล']]:[]),['item_count','รายการสินค้าที่ผูก'],['stock_items','รายการที่มี Stock'],['stock_lots','Lot ใน Stock'],['is_active','สถานะ'],['actions','จัดการ']],rows,{
   is_active:(v,r)=>r.is_placeholder?'รอระบุผู้ขายจริง':v?'เปิดใช้งาน':'ปิดใช้งาน',
   actions:(_,r)=>`<button data-supplier-view="${esc(r.supplier_id)}">สินค้า / Stock</button> ${state.user.role==='admin'&&!r.is_placeholder?`<button data-supplier-edit="${esc(r.supplier_id)}">แก้ไข</button><button class="danger" data-supplier-delete="${esc(r.supplier_id)}">ลบ</button>`:''}`
  });
@@ -2219,7 +2219,7 @@ function openPrSuggestionDetails(itemId){
 }
 
 function prStatusLabel(status){return ({PENDING:'รออนุมัติ',APPROVED:'อนุมัติแล้ว / รอ PO',PO_ISSUED:'ออก PO แล้ว / รอรับ',PARTIALLY_RECEIVED:'รับบางส่วน / Back Order',RECEIVED:'รับครบแล้ว',COMPLETED:'จบกระบวนการ'})[status]||status;}
-function poReference(row){const link=/^https?:\/\//i.test(row.po_link||'')?row.po_link:'';return link||row.po_file_name?`<div class="stack"><strong>${esc(row.po_no||'PO')}</strong>${link?`<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">เปิด Link PO</a>`:''}${row.po_file_name?`<a href="/api/purchase-requisitions/${encodeURIComponent(row.pr_id)}/po-file">${esc(row.po_file_name)}</a>`:''}</div>`:'—';}
+function poReference(row){if(!canViewPrices())return esc(row.po_no||'—');const link=/^https?:\/\//i.test(row.po_link||'')?row.po_link:'';return link||row.po_file_name?`<div class="stack"><strong>${esc(row.po_no||'PO')}</strong>${link?`<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">เปิด Link PO</a>`:''}${row.po_file_name?`<a href="/api/purchase-requisitions/${encodeURIComponent(row.pr_id)}/po-file">${esc(row.po_file_name)}</a>`:''}</div>`:'—';}
 function bindProcurementUi(){
  $('#closePoDialog').addEventListener('click',()=>$('#poDialog').close());$('#poForm').addEventListener('submit',savePurchaseOrder);
  $('#backOrdersForm').addEventListener('submit',event=>{event.preventDefault();refreshBackOrders().catch(error=>toast(error.message,true));});
@@ -2271,6 +2271,6 @@ function viewPrDetails(id,archived=false){
  $('#prArchiveDetailsTitle').textContent=`${row.pr_no} · ${prStatusLabel(row.status)}`;
  $('#prArchiveDetailsMeta').textContent=`วันที่ขอซื้อ ${formatDateOnly(row.request_date)} • ผู้ขอซื้อ ${row.requester}${row.status==='COMPLETED'?` • จบโดย ${row.completed_by||'—'} • ${row.completed_at?formatDateTime(row.completed_at):'ไม่ระบุเวลาปิดในข้อมูลเดิม'}`:''}`;
  $('#prArchiveDetailsPo').innerHTML=poReference(row);
- const columns=[['item_name','สินค้า'],['supplier','Supplier'],['current_stock','Stock ณ วันขอซื้อ'],['order_qty','จำนวนขอซื้อ'],['received_qty','รับจริง'],['remaining_qty',row.status==='COMPLETED'?'คงค้างตามประวัติ':'ค้างรับ'],['unit','หน่วย'],...(canViewPrices()?[['unit_price','ราคา/หน่วย'],['total_value','มูลค่า']]:[]),['reason','เหตุผล']];
+ const columns=[['item_name','สินค้า'],['supplier','Supplier'],['current_stock','Stock ณ วันขอซื้อ'],['order_qty','จำนวนขอซื้อ'],['received_qty','รับจริง'],['remaining_qty',row.status==='COMPLETED'?'คงค้างตามประวัติ':'ค้างรับ'],['unit','หน่วย'],...(canViewPrices()?[['unit_price','ราคา/หน่วย'],['total_value','มูลค่า'],['reason','เหตุผล']]:[])];
  renderTable($('#prArchiveDetailsTable'),columns,(row.items||[]).map(item=>({...item,remaining_qty:Math.max(0,Number(item.order_qty)-Number(item.received_qty||0)),total_value:Number(item.order_qty)*Number(item.unit_price||0)})),{unit_price:money,total_value:money});$('#prArchiveDetailsDialog').showModal();
 }

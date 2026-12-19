@@ -64,7 +64,7 @@ export function createSupplierReviews({state,$,$$,api,esc,formatDateOnly,formatD
       <article class="supplier-review-card">
         <h3>${esc(row.name)}</h3>
         <p>${statusLabels[row.status] || 'ยังไม่เริ่ม'} · ${row.po_count} PO
-        ${row.status === 'APPROVED' ? ' · ' + scoreText(row.final_score) + ' / 100' : ''}</p>
+        ${row.status === 'APPROVED' && row.final_score != null ? ' · ' + scoreText(row.final_score) + ' / 100' : ''}</p>
         <button type="button" data-review-supplier="${esc(row.supplier_id)}">${row.status ? 'เปิดใบประเมิน' : 'เริ่มประเมิน'}</button>
       </article>`).join('') || '<p>ไม่พบ Supplier ตามตัวกรอง</p>';
     $$('[data-review-supplier]',$('#supplierReviewResults')).forEach(button =>
@@ -115,7 +115,7 @@ export function createSupplierReviews({state,$,$$,api,esc,formatDateOnly,formatD
   function attachmentFields(data,key,editable) {
     const file = (data.attachments || []).find(attachment=>attachment.criterion === key);
     const params = new URLSearchParams({year:data.year,supplier_id:data.supplier_id,criterion:key});
-    const link = file ? `<p>ไฟล์หลักฐาน <a href="${esc(location.origin+'/api/supplier-reviews/file?'+params)}">${esc(file.file_name)}</a></p>` : '';
+    const link = file?.file_name ? `<p>ไฟล์หลักฐาน <a href="${esc(location.origin+'/api/supplier-reviews/file?'+params)}">${esc(file.file_name)}</a></p>` : file ? '<p>แนบหลักฐานไว้แล้ว</p>' : '';
     if (!editable) return link;
     return `${link}
       <label>${file ? 'เลือกไฟล์ใหม่เพื่อแทนไฟล์เดิม' : 'แนบไฟล์หลักฐาน'}
@@ -125,16 +125,22 @@ export function createSupplierReviews({state,$,$$,api,esc,formatDateOnly,formatD
       ${file ? `<label class="review-remove-file"><input name="${key}_remove_file" type="checkbox"> ลบไฟล์เดิมเมื่อบันทึก</label>` : ''}`;
   }
 
-  function reviewContent(data,editable) {
+  function reviewContent(data,editable,reviewing=false) {
     const {metrics,review} = data;
     const form = review?.form || {};
-    const sections = criteria.map(([key,label,weight]) => `<section class="panel stack"><h4>${label} · ${weight}%</h4>
+    const admin = state.user?.role === 'admin';
+    const sections = criteria.filter(([key])=>admin || key !== 'commercial').map(([key,label,weight]) => {
+      const editCriterion = editable || (reviewing && key === 'commercial');
+      return `<section class="panel stack"><h4>${label} · ${weight}%</h4>
       ${key === 'delivery' && metrics.otif != null
         ? `<p>คะแนนจาก PO ${scoreText(metrics.otif)} / 100</p>`
-        : (key === 'delivery' ? '<p>ใช้หลักฐานการส่งมอบที่ตรวจสอบได้ หากยังไม่มีให้บันทึกร่าง</p>' : '') + evidenceFields(key,form.scores?.[key],editable)}
-      ${attachmentFields(data,key,editable)}</section>`).join('');
+        : (key === 'delivery' ? '<p>ใช้หลักฐานการส่งมอบที่ตรวจสอบได้ หากยังไม่มีให้บันทึกร่าง</p>' : '') + evidenceFields(key,form.scores?.[key],editCriterion)}
+      ${form.scores?.[key]?.has_evidence ? '<p>บันทึกข้อความหรือลิงก์หลักฐานไว้แล้ว</p>' : ''}
+      ${attachmentFields(data,key,editCriterion)}</section>`;
+    }).join('');
     const outcome = editable ? `
       <label>ข้อสรุป<select name="recommendation"><option value="">เลือกข้อสรุป</option>${Object.entries(recommendations).map(([key,label])=>`<option value="${key}"${key===form.recommendation?' selected':''}>${label}</option>`).join('')}</select></label>
+      ${form.has_summary ? '<p>บันทึกเหตุผลไว้แล้ว กรอกใหม่หากต้องการแก้ไข</p>' : ''}
       <label>เหตุผล / แผนปรับปรุง<textarea name="summary" maxlength="4000">${esc(form.summary || '')}</textarea></label>
       <label>ผู้รับผิดชอบติดตาม<input name="owner" maxlength="150" value="${esc(form.owner || '')}"></label>
       <label>กำหนดติดตาม<input name="follow_up" type="date" value="${esc(form.follow_up || '')}"></label>` :
@@ -143,6 +149,7 @@ export function createSupplierReviews({state,$,$$,api,esc,formatDateOnly,formatD
     return `<p><strong>${statusLabels[review?.status] || 'ร่าง'}</strong>${review?.final_score != null ? ' · คะแนนรวม '+scoreText(review.final_score)+' / 100' : ''}</p>
       ${review?.submitted_at ? `<p>ส่งทบทวนโดย ${esc(review.submitted_by)} · ${esc(formatDateTime(review.submitted_at))}</p>` : ''}
       ${review?.approved_at ? `<p>อนุมัติโดย ${esc(review.approved_by)} · ${esc(formatDateTime(review.approved_at))}</p>` : ''}
+      ${review?.was_returned ? '<p>Admin ส่งกลับมาทบทวน</p>' : ''}
       ${review?.review_note ? `<p class="review-note">เหตุผลที่ส่งกลับ ${esc(review.review_note)}</p>` : ''}
       ${deliveryEvidence(metrics)}<div class="supplier-review-grid">${sections}</div>
       <section class="panel stack"><h4>ข้อสรุปการประเมิน</h4>${outcome}</section>`;
@@ -155,7 +162,7 @@ export function createSupplierReviews({state,$,$$,api,esc,formatDateOnly,formatD
     const printable = admin && review?.status === 'APPROVED';
     $('#supplierReviewTitle').textContent = `${data.supplier_name} · ปี ${data.year}`;
     const host = $('#supplierReviewBody');
-    host.innerHTML = `<form id="annualReviewForm">${reviewContent(data,editable)}
+    host.innerHTML = `<form id="annualReviewForm">${reviewContent(data,editable,reviewing)}
       ${reviewing ? '<label>เหตุผลเมื่อส่งกลับ<textarea name="return_note" maxlength="2500"></textarea></label>' : ''}
       <div class="button-row end">
       ${editable ? '<button name="action" value="save">บันทึกร่าง</button><button class="primary" name="action" value="submit">ส่งให้ Admin ทบทวน</button>' : ''}
@@ -175,16 +182,16 @@ export function createSupplierReviews({state,$,$$,api,esc,formatDateOnly,formatD
     const buttonList = $$('button',form);
     buttonList.forEach(button=>button.disabled=true);
     $('#supplierReviewError').textContent = '';
-    const scores = Object.fromEntries(criteria.map(([key])=>{
+    const scores = Object.fromEntries(criteria.filter(([key])=>inputs.has(key+'_score')).map(([key])=>{
       const value = inputs.get(key+'_score');
       return [key,{score:value == null || value === '' ? null : Number(value), note:inputs.get(key+'_note'),link:inputs.get(key+'_link')}];
     }));
     try {
       const attachments = {};
-      if (action === 'save' || action === 'submit') {
+      if (action !== 'return') {
         for (const [key,label] of criteria) {
           const field = form.elements.namedItem(key+'_file');
-          const file = field.files[0];
+          const file = field?.files[0];
           if (file) {
             if (!file.size || file.size > 1048576) throw new Error(label+' ต้องแนบไฟล์ขนาดไม่เกิน 1 MB');
             const base64 = (await new Promise((resolve,reject)=>{

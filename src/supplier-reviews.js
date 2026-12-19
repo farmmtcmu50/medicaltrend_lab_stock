@@ -73,13 +73,22 @@ async function deliveryMetrics(env, supplierId, year) {
   return summarizeDelivery(result.results,year,localDate());
 }
 
-function publicReview(row) {
+function publicReview(row, admin) {
   if (!row) return null;
   const {form_json,metrics_json,...review} = row;
-  return {...review, form: JSON.parse(form_json), metrics: metrics_json ? JSON.parse(metrics_json) : null};
+  const form = JSON.parse(form_json);
+  const metrics = metrics_json ? JSON.parse(metrics_json) : null;
+  if (admin) return {...review,form,metrics};
+  const {final_score,review_note,...safe} = review;
+  const scores = Object.fromEntries(Object.entries(form.scores || {})
+    .filter(([key])=>key !== 'commercial')
+    .map(([key,part])=>[key,{score:part.score,has_evidence:!!(part.note || part.link)}]));
+  return {...safe,was_returned:!!review_note,form:{
+    scores,recommendation:form.recommendation,has_summary:!!form.summary,
+  },metrics};
 }
 
-async function overview(env, year) {
+async function overview(env, year, admin) {
   const start = `${year}-01-01`, end = `${year + 1}-01-01`;
   const {results: rows} = await env.DB.prepare(`
     WITH activity AS (
@@ -100,7 +109,7 @@ async function overview(env, year) {
     LEFT JOIN supplier_reviews r ON r.supplier_id=s.supplier_id AND r.review_year=?
     ORDER BY s.name COLLATE NOCASE
   `).bind(start,end,start,end,year,year).all();
-  return {year, rows};
+  return {year, rows:admin ? rows : rows.map(({final_score,...row})=>row)};
 }
 
 function textField(value, max) {
@@ -139,7 +148,8 @@ function cleanFiles(input = {}) {
   return changes;
 }
 
-export async function supplierReviewFile(env, params) {
+export async function supplierReviewFile(env, user, params) {
+  if (user.role !== 'admin') throw fail('เฉพาะ Admin ดาวน์โหลดไฟล์หลักฐานได้',403);
   const year = reviewYear(params.get('year'));
   const criterion = params.get('criterion');
   if (!Object.hasOwn(REVIEW_CRITERIA,criterion)) throw fail('เกณฑ์ของไฟล์หลักฐานไม่ถูกต้อง');
@@ -158,7 +168,7 @@ export async function supplierReviewFile(env, params) {
   }});
 }
 
-function cleanForm(input, complete, files) {
+function cleanForm(input, complete, files, requireCommercial) {
   const scores = {};
   for (const key of Object.keys(REVIEW_CRITERIA)) {
     const part = input?.scores?.[key];
@@ -171,7 +181,7 @@ function cleanForm(input, complete, files) {
       try { url = new URL(link); } catch { throw fail('ลิงก์หลักฐานไม่ถูกต้อง'); }
       if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw fail('ลิงก์หลักฐานต้องเป็น HTTP หรือ HTTPS');
     }
-    if (complete && key !== 'delivery' && (score === null || (!note && !link && !files.has(key)))) throw fail('กรอกคะแนนและหลักฐานให้ครบทั้งสามหมวด');
+    if (complete && key !== 'delivery' && (key !== 'commercial' || requireCommercial) && (score === null || (!note && !link && !files.has(key)))) throw fail('กรอกคะแนนและหลักฐานให้ครบตามเกณฑ์');
     scores[key] = {score, note, link};
   }
   const recommendation = textField(input?.recommendation, 30);
@@ -188,7 +198,8 @@ export async function supplierReviewApi(request, env, user, readBody) {
   const url = new URL(request.url);
   const year = reviewYear(url.searchParams.get('year'));
   const id = url.searchParams.get('supplier_id');
-  if (!id && request.method === 'GET') return overview(env,year);
+  const admin = user.role === 'admin';
+  if (!id && request.method === 'GET') return overview(env,year,admin);
   if (!id || id.length > 120) throw fail('กรุณาเลือก Supplier');
   const db = env.DB;
   const select = () => db.prepare('SELECT * FROM supplier_reviews WHERE review_year=? AND supplier_id=?').bind(year,id).first();
@@ -199,8 +210,8 @@ export async function supplierReviewApi(request, env, user, readBody) {
     'SELECT criterion,file_name FROM supplier_review_files WHERE review_year=? AND supplier_id=?'
   ).bind(year,id).all();
   if (request.method === 'GET') {
-    const review = publicReview(row);
-    return {year, supplier_id:id, supplier_name:review?.supplier_name || supplier.name, review, attachments,
+    const review = publicReview(row,admin);
+    return {year, supplier_id:id, supplier_name:review?.supplier_name || supplier.name, review, attachments:admin ? attachments : attachments.filter(file=>file.criterion!=='commercial').map(({criterion})=>({criterion})),
       metrics: review?.metrics || await deliveryMetrics(env,id,year),
       can_edit: !row || (row.status === 'DRAFT' && (row.created_by === user.username || user.role === 'admin'))};
   }
@@ -213,21 +224,41 @@ export async function supplierReviewApi(request, env, user, readBody) {
   const editing = action === 'save' || action === 'submit';
   if (editing && row && row.created_by !== user.username && user.role !== 'admin') throw fail('เฉพาะผู้สร้างหรือ Admin แก้ไขแบบประเมินได้',403);
   if (current !== (editing ? 'DRAFT' : 'SUBMITTED') || body.revision !== (row?.revision || 0)) throw fail('ข้อมูลเปลี่ยนแล้ว กรุณาเปิดใบประเมินใหม่',409);
-  const fileChanges = editing ? cleanFiles(body.attachments) : new Map();
+  const approval = action === 'approve';
+  if (!admin && (Object.hasOwn(body.form?.scores || {},'commercial') || Object.hasOwn(body.attachments || {},'commercial'))) {
+    throw fail('เฉพาะ Admin แก้ไขคะแนนและหลักฐานด้านราคาได้',403);
+  }
+  const fileChanges = editing || approval ? cleanFiles(body.attachments) : new Map();
+  if (approval && [...fileChanges.keys()].some(key=>key !== 'commercial')) throw fail('แก้ไขได้เฉพาะหลักฐานด้านราคาขณะอนุมัติ');
+
   const files = new Set(attachments.map(file=>file.criterion));
   for (const [key,file] of fileChanges) {
     if (file) files.add(key);
     else files.delete(key);
   }
-  const form = editing ? cleanForm(body.form,action === 'submit',files) :
-    cleanForm(JSON.parse(row.form_json),action === 'approve',files);
+  const previousForm = row ? JSON.parse(row.form_json) : {};
+  let input = editing ? body.form : previousForm;
+  if (approval && Object.hasOwn(body.form?.scores || {},'commercial')) {
+    input = {...previousForm,scores:{...previousForm.scores,commercial:body.form.scores.commercial}};
+  }
+  if (editing && !admin) {
+    const scores = {...input?.scores,commercial:previousForm.scores?.commercial};
+    // Staff can submit new operational evidence without receiving back private text or links.
+    for (const key of ['delivery','quality','service']) {
+      const previous = previousForm.scores?.[key];
+      scores[key] = {...scores[key],note:scores[key]?.note || previous?.note,link:scores[key]?.link || previous?.link};
+    }
+    input = {...input,scores,summary:input?.summary || previousForm.summary,
+      owner:input?.owner || previousForm.owner,follow_up:input?.follow_up || previousForm.follow_up};
+  }
+  const form = cleanForm(input,action === 'submit' || approval,files,admin);
   const status = {save:'DRAFT',submit:'SUBMITTED',approve:'APPROVED',return:'DRAFT'}[action];
   const metrics = ['submit','approve'].includes(action) ? await deliveryMetrics(env,id,year) : null;
   const manualDelivery = form.scores.delivery;
   if (metrics?.otif === null && (manualDelivery.score === null || (!manualDelivery.note && !manualDelivery.link && !files.has('delivery')))) {
     throw fail('ข้อมูล PO ไม่พอ กรุณากรอกคะแนนส่งมอบพร้อมหลักฐานที่ตรวจสอบได้');
   }
-  const score = metrics ? Math.round(Object.entries(REVIEW_CRITERIA).reduce((sum,[key,weight]) => {
+  const score = metrics && form.scores.commercial.score !== null ? Math.round(Object.entries(REVIEW_CRITERIA).reduce((sum,[key,weight]) => {
     const value = key === 'delivery' ? metrics.otif ?? manualDelivery.score : form.scores[key].score;
     return sum + value * weight;
   },0))/100 : null;
@@ -284,5 +315,5 @@ export async function supplierReviewApi(request, env, user, readBody) {
     if (/CHECK constraint failed: ok/.test(String(error))) throw fail('ข้อมูลเปลี่ยนแล้ว กรุณาเปิดใบประเมินใหม่',409);
     throw error;
   }
-  return {ok:true, review:publicReview(await select())};
+  return {ok:true, review:publicReview(await select(),admin)};
 }

@@ -13,7 +13,7 @@ import { stockWorkflow } from "./workflows.js";
 import { subscriptionGate, tenantSetup } from "./subscription.js";
 import { accessEmail } from "./access.js";
 
-const JSON_HEADERS = { "content-type": "application/json; charset=utf-8" };
+const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 const COOKIE_MAX_AGE = 60 * 60 * 12;
 const CLEAR_PASSWORD = "medicaltrend@2023";
 const PASSWORD_ITERATIONS = 100000;
@@ -66,14 +66,14 @@ async function api(request, env) {
       if(body.role!=='staff'||!body.permissions||Object.keys(body.permissions).length!==Object.keys(DASHBOARD_DEFAULTS).length||Object.keys(DASHBOARD_DEFAULTS).some(k=>typeof body.permissions[k]!=='boolean')||Object.keys(body.permissions).some(k=>!(k in DASHBOARD_DEFAULTS)))throw httpError('ข้อมูลสิทธิ์ Dashboard ไม่ถูกต้อง');
       const before=await loadDashboardPermissions(env,'staff');
       await env.DB.batch([
-        env.DB.prepare("INSERT OR REPLACE INTO settings(key,value,updated_at) VALUES('dashboard_permissions:staff',?,?)").bind(JSON.stringify(body.permissions),now()),
-        env.DB.prepare("INSERT INTO audit_logs(audit_id,timestamp,username,action,target_type,target_id,result,details) VALUES(?,?,?,'UPDATE_DASHBOARD_PERMISSIONS','role','staff','SUCCESS',?)").bind(nextId('AUD'),now(),user.username,JSON.stringify({before,after:body.permissions}))
+        env.DB.prepare("INSERT OR REPLACE INTO settings(key,value,updated_at) VALUES('dashboard_permissions:staff',?,?)").bind(JSON.stringify(dashboardPermissions('staff',body.permissions)),now()),
+        env.DB.prepare("INSERT INTO audit_logs(audit_id,timestamp,username,action,target_type,target_id,result,details) VALUES(?,?,?,'UPDATE_DASHBOARD_PERMISSIONS','role','staff','SUCCESS',?)").bind(nextId('AUD'),now(),user.username,JSON.stringify({before,after:dashboardPermissions('staff',body.permissions)}))
       ]);
-      return json({ok:true,permissions:body.permissions});
+      return json({ok:true,permissions:dashboardPermissions('staff',body.permissions)});
     }
     throw httpError('Method not allowed',405);
   }
-  if (method === 'GET' && path === '/supplier-reviews/file') return supplierReviewFile(env,url.searchParams);
+  if (method === 'GET' && path === '/supplier-reviews/file') return supplierReviewFile(env,user,url.searchParams);
   if (path === '/supplier-reviews') return json(await supplierReviewApi(request,env,user,readBody),200,{'cache-control':'no-store'});
   if(method==='GET'&&path==='/reports/executive'){await requireAdmin(user);return json(await executiveSummary(env,url.searchParams),200,{"cache-control":"no-store"});}
   if(method==='PUT'&&/^\/purchase-requisitions\/[^/]+\/po$/.test(path))return json(await issuePurchaseOrder(request,env,user,readBody));
@@ -146,12 +146,12 @@ async function api(request, env) {
   if(method==='PUT'&&/^\/purchase-requisitions\/[^/]+\/complete$/.test(path)){await requireAdmin(user);return completePurchaseRequisition(env,user,path.split('/')[2]);}
   if (method === "PUT" && path.startsWith("/purchase-requisitions/") && !path.endsWith("/approve") && !path.endsWith("/unapprove")) return updatePurchaseRequisition(request, env, user, path.split("/")[2]);
   if (method === "DELETE" && path.startsWith("/purchase-requisitions/")) return deletePurchaseRequisition(env, user, path.split("/")[2]);
-  if (method === "GET" && path === "/settings") return getSettings(env);
-  if (method === "PUT" && path === "/settings/expiring-days") return setExpiringDays(request, env, user);
-  if (method === "PUT" && path === "/settings/branding") return setBranding(request, env, user);
-  if (method === "GET" && path === "/export/excel") return exportExcel(env, user, false);
+  if (method === "GET" && path === "/settings") return getSettings(env,user);
+  if (method === "PUT" && path === "/settings/expiring-days") { await requireAdmin(user); return setExpiringDays(request, env, user); }
+  if (method === "PUT" && path === "/settings/branding") { await requireAdmin(user); return setBranding(request, env, user); }
+  if (method === "GET" && path === "/export/excel") { await requireAdmin(user); return exportExcel(env, user, false); }
   if (method === "GET" && path === "/backup") { await requireAdmin(user); return backup(env, user); }
-  if (method === "POST" && path === "/optimize") return optimize(env, user);
+  if (method === "POST" && path === "/optimize") { await requireAdmin(user); return optimize(env, user); }
 
   const admin = await requireAdmin(user);
   if (method === "GET" && path === "/users") return listUsers(env, admin);
@@ -216,7 +216,7 @@ async function loadDashboardPermissions(env,role){
 }
 async function dashboard(request, env, user, includeAnalytics=true) {
   const permissions=includeAnalytics?await loadDashboardPermissions(env,user.role):null;
-  const showPrices=includeAnalytics?permissions.finance:canViewPrices(user);
+  const showPrices=canViewPrices(user);
   const url = new URL(request.url);
   const q = `%${(url.searchParams.get("q") || "").trim().toLowerCase()}%`;
   const machine = (url.searchParams.get("machine") || "").trim().toLowerCase();
@@ -320,6 +320,7 @@ async function machineOptions(env, activeOnly = false) {
 async function addItem(request, env, user) {
   const body=await readBody(request);
   const data = {...cleanItem(body),...await resolveSupplier(env,body),...await resolveMachine(env,body)};
+  if (!canViewPrices(user)) { data.unit_price = 0; data.main_unit_price = 0; }
   const itemId = nextId("ITM");
   await env.DB.prepare(
     `INSERT INTO items
@@ -428,13 +429,14 @@ function insertStockUnit(env, code, item, lot, expiry, note, username, parent) {
   ).bind(code, item.item_id, item.reagent_name, lot, expiry, item.machine, item.sub_unit, now(), note, parent, username);
 }
 
-async function consumePreview(request, env) {
+async function consumePreview(request, env, user) {
   const body = await readBody(request);
   const barcode = String(body.barcode || "").trim();
   if (!barcode) throw httpError("กรุณาระบุ QR code");
   const target = await findStockTarget(env, barcode);
   const warnings = await fefoWarnings(env, target, int(body.package_quantity, target.quantity_sub));
-  return json({ ok: true, target, warnings });
+  const {note,...operational} = target;
+  return json({ ok: true, target:canViewPrices(user)?target:operational, warnings });
 }
 
 async function consumeStock(request, env, user) {
@@ -468,7 +470,7 @@ async function movementReport(request, env, user) {
   for (const row of data) if (!row.reversed_by && !row.type.startsWith('REVERSAL_')) totalsByUnit[row.display_unit]=(totalsByUnit[row.display_unit]||0)+Number(row.quantity_sub||0)*(reportType==='all'&&['CONSUME','CONSUME_PACKAGE','DISPOSE'].includes(row.type)?-1:1);
   const totalQty = Object.values(totalsByUnit).reduce((a,b)=>a+b,0);
   const items = new Set(data.map((row) => row.item_id).filter(Boolean)).size;
-  return json({ ok: true, report_type: reportType, from: start, to: end, rows: data, summary: { rows: data.length, quantity_sub: totalQty, totals_by_unit: totalsByUnit, items }, can_view_prices: canViewPrices(user) });
+  return json({ ok: true, report_type: reportType, from: start, to: end, rows: canViewPrices(user) ? data : data.map(({operator_note,...row})=>row), summary: { rows: data.length, quantity_sub: totalQty, totals_by_unit: totalsByUnit, items }, can_view_prices: canViewPrices(user) });
 }
 
 async function listPurchaseRequisitions(request,env,user){
@@ -483,7 +485,13 @@ async function listPurchaseRequisitions(request,env,user){
  ]);
  const rows=results[0].results||[],lines=[];
  for(let offset=0;offset<rows.length;offset+=90){const ids=rows.slice(offset,offset+90).map(row=>row.pr_id);const result=await env.DB.prepare(`SELECT * FROM purchase_requisition_items WHERE pr_id IN (${ids.map(()=>'?').join(',')}) ORDER BY rowid`).bind(...ids).all();lines.push(...result.results);}
- for(const row of rows){const items=lines.filter(item=>item.pr_id===row.pr_id);row.items=canViewPrices(user)?items:items.map(stripPriceFields);row.total_value=canViewPrices(user)?round(items.reduce((sum,item)=>sum+Number(item.order_qty||0)*Number(item.unit_price||0),0)):null;}
+ for(const row of rows){
+  if (!canViewPrices(user)) {
+    delete row.po_link;
+    delete row.po_file_name;
+    delete row.note;
+  }
+  const items=lines.filter(item=>item.pr_id===row.pr_id);row.items=canViewPrices(user)?items:items.map(({reason,...item})=>stripPriceFields(item));row.total_value=canViewPrices(user)?round(items.reduce((sum,item)=>sum+Number(item.order_qty||0)*Number(item.unit_price||0),0)):null;}
  return json({ok:true,rows,scope,page,page_size:pageSize,total:results[1].results[0].total,can_view_prices:canViewPrices(user),can_approve_pr:canViewPrices(user)},200,{'cache-control':'no-store'});
 }
 
@@ -628,6 +636,9 @@ async function updatePurchaseRequisition(request, env, user, prId) {
   const requestDate = validDate(body.request_date) || pr.request_date || dateOnly(new Date());
   const requester = String(body.requester || pr.requester || user.username).trim() || user.username;
   const department = String(body.department || pr.department || "").trim();
+  const previousLines = canViewPrices(user) ? [] : (await env.DB.prepare(
+    'SELECT line_id,item_id,unit,unit_price,reason FROM purchase_requisition_items WHERE pr_id=?'
+  ).bind(prId).all()).results;
   const guardId=nextId('PRGUARD');
   const batch = [env.DB.prepare("INSERT INTO workflow_guards(operation_id,ok) VALUES (?,CASE WHEN EXISTS(SELECT 1 FROM purchase_requisitions WHERE pr_id=? AND status='PENDING') THEN 1 ELSE 0 END)").bind(guardId,prId),
     env.DB.prepare(
@@ -640,6 +651,9 @@ async function updatePurchaseRequisition(request, env, user, prId) {
   items.forEach((item) => {
     const itemName = String(item.name || item.item_name || "").trim();
     if (!itemName) return;
+    const previous = previousLines.find(line=>
+      line.line_id===item.line_id && line.item_id===item.item_id && line.unit===item.unit
+    );
     batch.push(env.DB.prepare(
       `INSERT INTO purchase_requisition_items
        (line_id, pr_id, item_id, item_name, supplier, current_stock, lot, expiry, order_qty, unit, unit_price, reason, source, supplier_id)
@@ -648,8 +662,8 @@ async function updatePurchaseRequisition(request, env, user, prId) {
       nextId("PRI"), prId, String(item.item_id || ""), itemName, String(item.supplier || ""),
       String(item.current_stock || ""), String(item.lot || ""), String(item.expiry || ""),
       Math.max(0, Number(item.order_qty || 0)), String(item.unit || ""),
-      canViewPrices(user) ? Number(item.unit_price || 0) : Number(item.unit_price || 0),
-      String(item.reason || ""), String(item.source || ""), String(item.supplier||'').trim(), String(item.item_id||''), String(item.supplier||'').trim()
+      canViewPrices(user) ? Number(item.unit_price || 0) : (previous?.unit_price || 0),
+      String(item.reason || previous?.reason || ""), String(item.source || ""), String(item.supplier||'').trim(), String(item.item_id||''), String(item.supplier||'').trim()
     ));
   });
   const lineCount=batch.length-3;
@@ -710,7 +724,7 @@ async function labelPdf(request, env) {
   return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
 }
 
-async function getSettings(env) {
+async function getSettings(env,user) {
   const expiringDays = await expiringDaysSetting(env);
   const labName = await settingValue(env, "lab_name", env.TENANT_ID ? env.APP_NAME : "Medical Trend");
   const logoDataUrl = await settingValue(env, "logo_data_url", "");
@@ -718,15 +732,14 @@ async function getSettings(env) {
     count(env, "items", "is_deleted = 0 AND is_active = 1"),
     count(env, "stock_units", "status = 'IN_STOCK'"),
     count(env, "package_barcodes", "status = 'IN_STOCK'"),
-    count(env, "users", "is_active = 1"),
-    count(env, "audit_logs", "1 = 1"),
+    ...(canViewPrices(user) ? [count(env, "users", "is_active = 1"), count(env, "audit_logs", "1 = 1")] : []),
   ]);
   return json({
     ok: true,
     expiring_days: expiringDays,
     branding: { lab_name: labName, logo_data_url: logoDataUrl },
-    subscription: env.SUBSCRIPTION_INFO || null,
-    info: { items: info[0], stock_units: info[1], packages: info[2], active_users: info[3], audit_logs: info[4] },
+    subscription: canViewPrices(user) ? env.SUBSCRIPTION_INFO || null : null,
+    info: { items: info[0], stock_units: info[1], packages: info[2], ...(canViewPrices(user) ? {active_users:info[3],audit_logs:info[4]} : {}) },
   });
 }
 
@@ -876,11 +889,6 @@ async function exportExcel(env, user, auditOnly) {
         PurchaseRequisitionItems: await tableRows(env, "purchase_requisition_items"),
         AuditTrail: await tableRows(env, "audit_logs", "ORDER BY timestamp DESC"),
       };
-  if (!auditOnly && !canViewPrices(user)) {
-    sheets.Items = sheets.Items.map(stripPriceFields);
-    sheets.PurchaseRequisitionItems = sheets.PurchaseRequisitionItems.map(stripPriceFields);
-    delete sheets.AuditTrail;
-  }
   await logAudit(env, user.username, auditOnly ? "EXPORT_AUDIT_EXCEL" : "EXPORT_EXCEL", "file", auditOnly ? "audit.xlsx" : "lab_stock.xlsx");
   const workbook = exportWorkbook(sheets);
   return new Response(workbook, {

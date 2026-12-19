@@ -62,7 +62,7 @@ export function stockWorkflow(env,user,helpers){
   async history(request){
    const params=new URL(request.url).searchParams, [cursor,cursorId]=(params.get('before')||'9999|').split('|');
    const rows=await query(`SELECT o.operation_id,o.request_id,o.username,o.kind,o.created_at,o.item_id,o.reason,o.reverses_id,o.reversed_by,COALESCE((SELECT lot FROM movements m WHERE m.movement_id=o.operation_id),'') AS lot,i.reagent_name,i.sub_unit AS unit,(SELECT COUNT(*) FROM stock_operation_units u WHERE u.operation_id=o.operation_id) AS quantity FROM stock_operations o LEFT JOIN items i ON i.item_id=o.item_id WHERE (o.created_at<? OR (o.created_at=? AND o.operation_id<?)) ORDER BY o.created_at DESC,o.operation_id DESC LIMIT 100`,cursor,cursor,cursorId||'').all();
-   return {ok:true,rows:rows.results,next_cursor:rows.results.length===100?rows.results.at(-1).created_at+'|'+rows.results.at(-1).operation_id:null};
+   return {ok:true,rows:user.role==='admin'?rows.results:rows.results.map(({reason,...row})=>row),next_cursor:rows.results.length===100?rows.results.at(-1).created_at+'|'+rows.results.at(-1).operation_id:null};
   },
   async details(id){return {ok:true,rows:(await query('SELECT u.barcode,u.after_status,s.status AS current_status FROM stock_operation_units u LEFT JOIN stock_units s ON s.barcode=u.barcode WHERE u.operation_id=? ORDER BY u.barcode LIMIT 2000',id).all()).results};},
   async disposeExpired(body){
@@ -194,7 +194,10 @@ export function stockWorkflow(env,user,helpers){
   async lots(itemId){
    const rows=await query("SELECT lot,expiry_date,COUNT(*) AS quantity FROM stock_units WHERE item_id=? AND status='IN_STOCK' GROUP BY lot,expiry_date ORDER BY expiry_date",itemId).all();return {ok:true,rows:rows.results};
   },
-  async counts(){return {ok:true,rows:(await query('SELECT c.*,i.reagent_name,i.sub_unit AS unit,o.reversed_by FROM stock_counts c JOIN items i ON i.item_id=c.item_id LEFT JOIN stock_operations o ON o.operation_id=c.operation_id ORDER BY c.created_at DESC LIMIT 100').all()).results};},
+  async counts(){
+   const {results}=await query('SELECT c.*,i.reagent_name,i.sub_unit AS unit,o.reversed_by FROM stock_counts c JOIN items i ON i.item_id=c.item_id LEFT JOIN stock_operations o ON o.operation_id=c.operation_id ORDER BY c.created_at DESC LIMIT 100').all();
+   return {ok:true,rows:user.role==='admin'?results:results.map(({reason,snapshot_signature,...row})=>row)};
+  },
   async createCount(body){
    const op=await begin(body,'COUNT_DRAFT');if(op.replay)return op.replay;
    const item=await activeItem(body.item_id),lot=String(body.lot||'').trim(),expiry=date(body.expiry_date),qty=integer(body.counted_qty,'ยอดนับจริง',0,1000000000),why=reason(body.reason);

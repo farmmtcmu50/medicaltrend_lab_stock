@@ -18,7 +18,9 @@ export async function issuePurchaseOrder(request,env,user,readBody){
  try{await env.DB.batch(batch);}catch(error){if(/UNIQUE|CHECK/.test(String(error)))throw fail('สถานะ PR เปลี่ยนแล้วหรือมี PO แล้ว กรุณารีเฟรช',409);throw error;}return {ok:true};
 }
 export async function purchaseOrderFile(env,user,id){
- const row=await env.DB.prepare('SELECT o.*,p.requested_by FROM pr_purchase_orders o JOIN purchase_requisitions p ON p.pr_id=o.pr_id WHERE o.pr_id=?').bind(id).first();if(!row||!row.file_base64)throw fail('ไม่พบไฟล์ PO',404);if(user.role!=='admin'&&row.requested_by!==user.username)throw fail('ไม่มีสิทธิ์ดาวน์โหลด PO นี้',403);
+ if(user.role!=='admin')throw fail('เฉพาะ Admin ดาวน์โหลดเอกสาร PO ได้',403);
+ const row=await env.DB.prepare('SELECT file_name,file_type,file_base64 FROM pr_purchase_orders WHERE pr_id=?').bind(id).first();
+ if(!row?.file_base64)throw fail('ไม่พบไฟล์ PO',404);
  const bytes=Uint8Array.from(atob(row.file_base64),c=>c.charCodeAt(0));return new Response(bytes,{headers:{'content-type':row.file_type,'content-disposition':`attachment; filename="PO-${id.replace(/[^A-Za-z0-9_-]/g,'')}.${row.file_type==='application/pdf'?'pdf':row.file_type==='image/jpeg'?'jpg':row.file_type==='image/png'?'png':'webp'}"`,'cache-control':'no-store','x-content-type-options':'nosniff'}});
 }
 export async function backOrders(env,user,params){
