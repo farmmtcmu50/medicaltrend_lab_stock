@@ -1070,6 +1070,10 @@ th[data-key="select"] { width:44px; min-width:44px; }
   padding: 14px;
   overflow-wrap: anywhere;
 }
+.supplier-review-card.is-evaluated {
+  background: #eefaf3;
+  border-color: #89cba4;
+}
 .supplier-review-card h3, #supplierReviewDialog h4 { margin: 0; }
 .supplier-review-card p { margin: 6px 0 12px; }
 #supplierReviewDialog { overflow-wrap: anywhere; }

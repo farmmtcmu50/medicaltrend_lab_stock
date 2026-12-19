@@ -61,7 +61,7 @@ export function createSupplierReviews({state,$,$$,api,esc,formatDateOnly,formatD
     const count = status => targets.filter(row => row.status === status).length;
     $('#supplierReviewStatus').textContent = `ปี ${year} · แสดง ${visible.length} จาก ${targets.length} ผู้ขาย · ยังไม่เริ่ม ${count(null)} · ร่าง ${count('DRAFT')} · รออนุมัติ ${count('SUBMITTED')} · อนุมัติแล้ว ${count('APPROVED')}`;
     $('#supplierReviewResults').innerHTML = visible.map(row => `
-      <article class="supplier-review-card">
+      <article class="supplier-review-card${['SUBMITTED','APPROVED'].includes(row.status) ? ' is-evaluated' : ''}">
         <h3>${esc(row.name)}</h3>
         <p>${statusLabels[row.status] || 'ยังไม่เริ่ม'} · ${row.po_count} PO
         ${row.status === 'APPROVED' && row.final_score != null ? ' · ' + scoreText(row.final_score) + ' / 100' : ''}</p>
