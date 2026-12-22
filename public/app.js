@@ -2025,7 +2025,7 @@ async function openPrReceiving(prId){
    const id = esc(line.line_id);
    const receive = `<button type="button" data-open-pr-line="${id}">รับเข้า</button>`;
    const backOrder = line.fulfillment === 'BACK_ORDER' ? '<span>Back Order</span>' :
-    admin ? `<button type="button" data-po-action="back_order" data-line-id="${id}">ติด Back Order</button>` : '';
+    admin ? `<button type="button" class="warning" data-po-action="back_order" data-line-id="${id}">ติด Back Order</button>` : '';
    const cancel = admin ? `<button type="button" class="danger" data-po-action="cancel_line" data-line-id="${id}">ยกเลิกยอดค้าง</button>` : '';
    return `<div class="row-actions">${receive}${backOrder}${cancel}</div>`;
   },
