@@ -1,5 +1,5 @@
 import { supplierReviewApi, supplierReviewFile } from './supplier-reviews.js';
-import { issuePurchaseOrder, purchaseOrderFile, backOrders } from './procurement.js';
+import { issuePurchaseOrder, purchaseOrderFile, backOrders, resolvePurchaseOrder } from './procurement.js';
 import { executiveSummary } from './executive.js';
 import { exportWorkbook } from './export-xlsx.js';
 import { snapshot, validateBackup, restoreInserts } from './backup.js';
@@ -76,6 +76,9 @@ async function api(request, env) {
   if (method === 'GET' && path === '/supplier-reviews/file') return supplierReviewFile(env,user,url.searchParams);
   if (path === '/supplier-reviews') return json(await supplierReviewApi(request,env,user,readBody),200,{'cache-control':'no-store'});
   if(method==='GET'&&path==='/reports/executive'){await requireAdmin(user);return json(await executiveSummary(env,url.searchParams),200,{"cache-control":"no-store"});}
+  if (method === 'PUT' && /^\/purchase-requisitions\/[^/]+\/po-resolution$/.test(path)) {
+    return json(await resolvePurchaseOrder(env,user,decodeURIComponent(path.split('/')[2]),await readBody(request)));
+  }
   if(method==='PUT'&&/^\/purchase-requisitions\/[^/]+\/po$/.test(path))return json(await issuePurchaseOrder(request,env,user,readBody));
   if(method==='GET'&&/^\/purchase-requisitions\/[^/]+\/po-file$/.test(path))return purchaseOrderFile(env,user,decodeURIComponent(path.split('/')[2]));
   if(method==='GET'&&path==='/reports/back-orders')return json(await backOrders(env,user,url.searchParams),200,{'cache-control':'no-store'});
@@ -84,7 +87,7 @@ async function api(request, env) {
   if (method === "GET" && /^\/operations\/[^/]+\/units$/.test(path)) return json(await flow.details(path.split('/')[2]));
   if (method === "GET" && path === "/operations") return json(await flow.history(request));
   if (method === "POST" && /^\/operations\/[^/]+\/reverse$/.test(path)) return json(await flow.reverse(await readBody(request),path.split('/')[2]));
-  if (method === "GET" && path === "/pr-receiving") return json({ok:true,rows:(await env.DB.prepare("SELECT l.line_id,l.item_id,l.item_name,l.unit,l.order_qty,l.received_qty,p.pr_no,p.pr_id FROM purchase_requisition_items l JOIN purchase_requisitions p ON p.pr_id=l.pr_id WHERE p.status IN ('PO_ISSUED','PARTIALLY_RECEIVED') AND EXISTS(SELECT 1 FROM pr_purchase_orders po WHERE po.pr_id=p.pr_id) AND l.received_qty<l.order_qty-0.000000001 ORDER BY p.created_at DESC LIMIT 500").all()).results});
+  if (method === "GET" && path === "/pr-receiving") return json({ok:true,rows:(await env.DB.prepare("SELECT l.line_id,l.item_id,l.item_name,l.unit,l.order_qty,l.received_qty,p.pr_no,p.pr_id FROM purchase_requisition_items l JOIN purchase_requisitions p ON p.pr_id=l.pr_id WHERE p.status IN ('PO_ISSUED','PARTIALLY_RECEIVED') AND EXISTS(SELECT 1 FROM pr_purchase_orders po WHERE po.pr_id=p.pr_id) AND l.fulfillment<>'CANCELLED' AND l.received_qty<l.order_qty-0.000000001 ORDER BY p.created_at DESC LIMIT 500").all()).results});
   if (method === "GET" && path === "/stock-counts") return json(await flow.counts());
   if(method==='GET'&&path==='/item-lots')return json(await flow.itemLots(url.searchParams));
   if(method==='GET'&&path==='/item-lots/units')return json(await flow.lotUnits(url.searchParams));
@@ -480,7 +483,7 @@ async function listPurchaseRequisitions(request,env,user){
  const where=`p.status${scope==='archive'?"='COMPLETED'":"<>'COMPLETED'"} AND (?='admin' OR p.requested_by=?) AND (p.pr_no LIKE ? OR p.requester LIKE ? OR po.po_no LIKE ? OR EXISTS(SELECT 1 FROM purchase_requisition_items l WHERE l.pr_id=p.pr_id AND (l.supplier LIKE ? OR l.item_name LIKE ?)))`;
  const values=[user.role,user.username,q,q,q,q,q],join='FROM purchase_requisitions p LEFT JOIN pr_purchase_orders po ON po.pr_id=p.pr_id';
  const results=await env.DB.batch([
-  env.DB.prepare(`SELECT p.*,po.po_no,po.link po_link,po.file_name po_file_name,po.issued_date po_issued_date,EXISTS(SELECT 1 FROM stock_operations o JOIN purchase_requisition_items l ON l.line_id=o.pr_line_id WHERE l.pr_id=p.pr_id) AS has_receipt_history ${join} WHERE ${where} ORDER BY ${scope==='archive'?'COALESCE(p.completed_at,p.updated_at,p.created_at)':'p.created_at'} DESC,p.pr_id DESC LIMIT ? OFFSET ?`).bind(...values,pageSize,(page-1)*pageSize),
+  env.DB.prepare(`SELECT p.*,po.po_no,po.link po_link,po.file_name po_file_name,po.issued_date po_issued_date,po.created_at po_version,EXISTS(SELECT 1 FROM stock_operations o JOIN purchase_requisition_items l ON l.line_id=o.pr_line_id WHERE l.pr_id=p.pr_id) AS has_receipt_history ${join} WHERE ${where} ORDER BY ${scope==='archive'?'COALESCE(p.completed_at,p.updated_at,p.created_at)':'p.created_at'} DESC,p.pr_id DESC LIMIT ? OFFSET ?`).bind(...values,pageSize,(page-1)*pageSize),
   env.DB.prepare(`SELECT COUNT(*) total ${join} WHERE ${where}`).bind(...values)
  ]);
  const rows=results[0].results||[],lines=[];
@@ -584,7 +587,7 @@ async function completePurchaseRequisition(env,admin,prId){
  if(pr.status!=='RECEIVED')throw httpError('ต้องออก PO และรับสินค้าครบทุกบรรทัดก่อนจบกระบวนการ ไม่สามารถปิดขณะมี Back Order',409);
  const stamp=now(),auditId=nextId('AUD');
  const results=await env.DB.batch([
-  env.DB.prepare("UPDATE purchase_requisitions SET status='COMPLETED',completed_by=?,completed_at=?,updated_at=? WHERE pr_id=? AND status=? AND EXISTS(SELECT 1 FROM pr_purchase_orders po WHERE po.pr_id=purchase_requisitions.pr_id) AND NOT EXISTS(SELECT 1 FROM purchase_requisition_items l WHERE l.pr_id=purchase_requisitions.pr_id AND l.received_qty<l.order_qty-0.000000001)").bind(admin.username,stamp,stamp,prId,pr.status),
+  env.DB.prepare("UPDATE purchase_requisitions SET status='COMPLETED',completed_by=?,completed_at=?,updated_at=? WHERE pr_id=? AND status=? AND EXISTS(SELECT 1 FROM pr_purchase_orders po WHERE po.pr_id=purchase_requisitions.pr_id) AND NOT EXISTS(SELECT 1 FROM purchase_requisition_items l WHERE l.pr_id=purchase_requisitions.pr_id AND l.fulfillment<>'CANCELLED' AND l.received_qty<l.order_qty-0.000000001)").bind(admin.username,stamp,stamp,prId,pr.status),
   env.DB.prepare("INSERT INTO audit_logs(audit_id,timestamp,username,action,target_type,target_id,result,details) SELECT ?,?,?,'COMPLETE_PR','purchase_requisition',pr_no,'SUCCESS',json_object('pr_id',pr_id,'previous_status',?,'outstanding_lines',(SELECT COUNT(*) FROM purchase_requisition_items WHERE pr_id=? AND received_qty<order_qty)) FROM purchase_requisitions WHERE pr_id=? AND completed_by=? AND completed_at=? AND changes()=1").bind(auditId,stamp,admin.username,pr.status,prId,prId,admin.username,stamp)
  ]);
  if(!results[0].meta.changes)throw httpError('สถานะใบ PR เปลี่ยนแล้ว กรุณารีเฟรช',409);

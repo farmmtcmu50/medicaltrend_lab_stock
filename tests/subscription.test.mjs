@@ -811,3 +811,55 @@ test('staff can read operational stock while sensitive reports, exports and dire
  assert.ok((await call(movement)).data.rows.every(row=>!('operator_note' in row)));
  assert.ok((await call(movement,admin)).data.rows.some(row=>'operator_note' in row));
 });
+
+test('Admin can mark Back Order, cancel outstanding quantities and reset an unreceived PO',async()=>{
+ const cookie=await wfAuth();
+ const staff=(await tenantRequest('tenant-a','/api/login',{method:'POST',body:{username:'wf-staff',password}})).cookie;
+ const put=(path,body={},as=cookie)=>tenantRequest('tenant-a',path,{method:'PUT',cookie:as,body});
+ const vendor=await aDb.prepare('SELECT supplier_id,name FROM suppliers WHERE is_active=1 AND is_placeholder=0 LIMIT 1').first();
+ const item=(await tenantRequest('tenant-a','/api/items',{method:'POST',cookie,body:{
+  reagent_name:'PO resolution item',machine:'Manual',supplier_id:vendor.supplier_id,main_unit:'BOX',has_sub_unit:0,
+ }})).data.item_id;
+ async function issue(suffix){
+  const {data}=await tenantRequest('tenant-a','/api/purchase-requisitions',{method:'POST',cookie,body:{items:[
+   {item_id:item,name:'First '+suffix,supplier:vendor.name,order_qty:3,unit:'BOX'},
+   {item_id:item,name:'Second '+suffix,supplier:vendor.name,order_qty:2,unit:'BOX'},
+  ]}});
+  const path='/api/purchase-requisitions/'+data.pr_id;
+  assert.equal((await put(path+'/approve')).status,200);
+  assert.equal((await put(path+'/po',{po_no:'RESOLVE-'+suffix,issued_date:'2025-12-01',expected_date:'2025-12-02',link:'https://example.com/po'})).status,200);
+  const po=await aDb.prepare('SELECT created_at FROM pr_purchase_orders WHERE pr_id=?').bind(data.pr_id).first();
+  const {results:lines}=await aDb.prepare('SELECT * FROM purchase_requisition_items WHERE pr_id=? ORDER BY rowid').bind(data.pr_id).all();
+  const change=(action,line_id,as=cookie)=>put(path+'/po-resolution',{action,line_id,po_version:po.created_at,reason:'Supplier update'},as);
+  return {id:data.pr_id,path,lines,change};
+ }
+ const first=await issue('PARTIAL');
+ assert.equal((await first.change('back_order',first.lines[0].line_id,staff)).status,403);
+ assert.equal((await first.change('back_order',first.lines[0].line_id)).status,200);
+ const report=async()=>(await tenantRequest('tenant-a','/api/reports/back-orders?q=RESOLVE-PARTIAL',{cookie})).data.rows;
+ assert.equal((await report()).length,1);
+ assert.equal((await report())[0].remaining_qty,3);
+ const receive={item_id:item,pr_line_id:first.lines[0].line_id,quantity:1,unit_mode:'main',lot:'PO-RESOLUTION',expiry_date:'2030-12-31'};
+ assert.equal((await wfPost('/api/receive',receive,cookie)).status,200);
+ assert.equal((await first.change('cancel_po')).status,409);
+ assert.equal((await first.change('cancel_line',first.lines[0].line_id)).status,200);
+ assert.equal((await wfPost('/api/receive',receive,cookie)).status,409);
+ assert.ok((await report()).every(row=>row.line_id!==first.lines[0].line_id));
+ assert.equal((await put(first.path+'/complete')).status,409);
+ assert.equal((await first.change('cancel_line',first.lines[1].line_id)).status,200);
+ assert.equal((await put(first.path+'/complete')).status,200);
+ const preserved=await aDb.prepare('SELECT received_qty,order_qty,fulfillment FROM purchase_requisition_items WHERE line_id=?').bind(first.lines[0].line_id).first();
+ assert.deepEqual(preserved,{received_qty:1,order_qty:3,fulfillment:'CANCELLED'});
+ const second=await issue('RESET');
+ assert.equal((await second.change('cancel_line',second.lines[0].line_id)).status,200);
+ assert.equal((await second.change('cancel_po')).status,200);
+ const reopened=await aDb.prepare('SELECT status,approved_at FROM purchase_requisitions WHERE pr_id=?').bind(second.id).first();
+ assert.deepEqual(reopened,{status:'PENDING',approved_at:null});
+ assert.equal(await aDb.prepare('SELECT pr_id FROM pr_purchase_orders WHERE pr_id=?').bind(second.id).first(),null);
+ assert.equal(await aDb.prepare('SELECT pr_id FROM pr_delivery_terms WHERE pr_id=?').bind(second.id).first(),null);
+ assert.equal((await aDb.prepare('SELECT fulfillment FROM purchase_requisition_items WHERE line_id=?').bind(second.lines[0].line_id).first()).fulfillment,'');
+ assert.equal((await second.change('cancel_po')).status,409);
+ assert.equal((await put(second.path+'/approve')).status,200);
+ assert.equal((await put(second.path+'/po',{issued_date:'2025-12-03',link:'https://example.com/reissued'})).status,200);
+ assert.equal((await second.change('cancel_po')).status,409);
+});

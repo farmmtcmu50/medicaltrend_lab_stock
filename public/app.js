@@ -993,7 +993,10 @@ function prRequestActions(row) {
   const canDelete = row.status === "PENDING" && (isAdmin || row.requested_by === state.user?.username);
   const approve = row.status === "PENDING" ? `<button data-approve-pr="${esc(row.pr_id)}" type="button">อนุมัติ</button>` : "";
   const unapprove = row.status === "APPROVED" && !row.has_receipt_history ? `<button class="warning" data-unapprove-pr="${esc(row.pr_id)}" type="button">ถอยอนุมัติ</button>` : "";
-  const receive = ['PO_ISSUED','PARTIALLY_RECEIVED'].includes(row.status) ? `<button data-receive-pr="${esc(row.pr_id)}">รับของ / ดูยอดค้างรับ</button>` : '';
+  const canCancelPo = isAdmin && row.po_version && !row.has_receipt_history;
+  const receive = ['PO_ISSUED','PARTIALLY_RECEIVED'].includes(row.status)
+    ? `<button data-receive-pr="${esc(row.pr_id)}">รับของ / ดูยอดค้างรับ</button>`
+    : row.status==='RECEIVED' && canCancelPo ? `<button data-receive-pr="${esc(row.pr_id)}">จัดการ PO</button>` : '';
   const print = isAdmin ? `<button data-print-pr="${esc(row.pr_id)}" type="button">พิมพ์</button>` : "";
   const edit = canEdit ? `<button data-edit-pr-request="${esc(row.pr_id)}" type="button">แก้ไข</button>` : "";
   const remove = canDelete ? `<button class="danger" data-delete-pr-request="${esc(row.pr_id)}" type="button">ลบ</button>` : "";
@@ -1995,13 +1998,64 @@ function updateReceiptHint(){
  const item=state.items.find(i=>i.item_id===form.item_id.value);
  if(line&&item)form.unit_mode.value=line.unit===item.main_unit?'main':'sub';
 }
+function prLineRemaining(line) {
+ if (line.fulfillment === 'CANCELLED') return 0;
+ const quantity = Number(line.order_qty)-Number(line.received_qty || 0);
+ return quantity > 1e-9 ? quantity : 0;
+}
+
 async function openPrReceiving(prId){
  const row=state.prRequests.find(r=>r.pr_id===prId);if(!row)return;
  $('#prReceivingTitle').textContent=`รับของจาก ${row.pr_no}`;
  $('#prReceivingRows').innerHTML='<table id="prReceivingTable"></table>';
- renderTable($('#prReceivingTable'),[['item_name','รายการ'],['order_qty','ขอซื้อ'],['received_qty','รับแล้ว'],['remaining_qty','ค้างรับ'],['unit','หน่วย'],['receive_now','รับครั้งนี้'],['actions','รับสินค้า']],row.items.map(line=>({...line,received_qty:Number(line.received_qty||0),remaining_qty:Number(line.order_qty)-Number(line.received_qty||0)>1e-9?Number(line.order_qty)-Number(line.received_qty||0):0})),{receive_now:(_,line)=>line.remaining_qty>0?`<input type="number" min="0" max="${line.remaining_qty}" step="any" value="${line.remaining_qty}" data-pr-receive-qty="${esc(line.line_id)}" class="table-input" aria-label="จำนวนรับ ${esc(line.item_name)}">`:'—',actions:(_,line)=>line.remaining_qty>0?`<button type="button" data-open-pr-line="${esc(line.line_id)}">รับเข้า</button>`:'ครบแล้ว'});
- $('#prReceiptItem').closest('label').hidden=!row.items.some(line=>!line.item_id);
- $('#prReceivingDialog').showModal();
+ const admin = canViewPrices();
+ const lines = row.items.map(line => ({
+  ...line, received_qty:Number(line.received_qty || 0), remaining_qty:prLineRemaining(line),
+ }));
+ renderTable($('#prReceivingTable'),[
+  ['item_name','รายการ'],['order_qty','ขอซื้อ'],['received_qty','รับแล้ว'],['remaining_qty','ค้างรับ'],
+  ['unit','หน่วย'],['receive_now','รับครั้งนี้'],['actions','จัดการ'],
+ ],lines,{
+  receive_now:(_,line)=>line.remaining_qty>0
+   ? `<input type="number" min="0" max="${line.remaining_qty}" step="any" value="${line.remaining_qty}" data-pr-receive-qty="${esc(line.line_id)}" class="table-input" aria-label="จำนวนรับ ${esc(line.item_name)}">`
+   : '—',
+  actions:(_,line)=>{
+   if (line.fulfillment === 'CANCELLED') return 'ยกเลิกยอดค้างแล้ว';
+   if (!line.remaining_qty) return 'ครบแล้ว';
+   const id = esc(line.line_id);
+   const receive = `<button type="button" data-open-pr-line="${id}">รับเข้า</button>`;
+   const backOrder = line.fulfillment === 'BACK_ORDER' ? '<span>Back Order</span>' :
+    admin ? `<button type="button" data-po-action="back_order" data-line-id="${id}">ติด Back Order</button>` : '';
+   const cancel = admin ? `<button type="button" class="danger" data-po-action="cancel_line" data-line-id="${id}">ยกเลิกยอดค้าง</button>` : '';
+   return `<div class="row-actions">${receive}${backOrder}${cancel}</div>`;
+  },
+ });
+ const adminActions = $('#prReceivingAdmin');
+ adminActions.innerHTML = admin && row.po_version && !row.has_receipt_history && !lines.some(line=>line.received_qty>0)
+  ? '<button type="button" class="danger" data-po-action="cancel_po">ยกเลิก PO และกลับไปรออนุมัติ</button>' : '';
+ const dialog = $('#prReceivingDialog');
+ $$('[data-po-action]',dialog).forEach(button=>button.addEventListener('click',async()=>{
+  const {poAction,lineId} = button.dataset;
+  const line = lines.find(item=>item.line_id===lineId);
+  const label = {cancel_po:'ยกเลิกทั้ง PO และกลับไปรออนุมัติ PR',cancel_line:'ยกเลิกยอดค้างของ '+line?.item_name,back_order:'ติด Back Order ให้ '+line?.item_name}[poAction];
+  const reason = window.prompt(label+'\nระบุเหตุผล');
+  if (!reason?.trim()) return;
+  button.disabled = true;
+  try {
+   await api(`/api/purchase-requisitions/${encodeURIComponent(prId)}/po-resolution`,{method:'PUT',body:{
+    action:poAction,line_id:lineId,po_version:row.po_version,reason:reason.trim(),
+   }});
+   state.stockViewsDirty.add('dashboard');
+   if (poAction === 'cancel_po') dialog.close();
+   await refreshPurchaseRequisitions();
+   if (dialog.open) await openPrReceiving(prId);
+   if (state.backOrders) await refreshBackOrders();
+   toast(label+'แล้ว');
+  } catch (error) { toast(error.message,true); }
+  finally { button.disabled = false; }
+ }));
+ $('#prReceiptItem').closest('label').hidden=!lines.some(line=>!line.item_id && line.remaining_qty>0);
+ if (!dialog.open) dialog.showModal();
  $$('[data-open-pr-line]').forEach(button=>button.addEventListener('click',async()=>{
   const line=row.items.find(l=>l.line_id===button.dataset.openPrLine);
   let itemId=line.item_id;
@@ -2218,7 +2272,7 @@ function openPrSuggestionDetails(itemId){
  $('#prSuggestionDetailsDialog').showModal();
 }
 
-function prStatusLabel(status){return ({PENDING:'รออนุมัติ',APPROVED:'อนุมัติแล้ว / รอ PO',PO_ISSUED:'ออก PO แล้ว / รอรับ',PARTIALLY_RECEIVED:'รับบางส่วน / Back Order',RECEIVED:'รับครบแล้ว',COMPLETED:'จบกระบวนการ'})[status]||status;}
+function prStatusLabel(status){return ({PENDING:'รออนุมัติ',APPROVED:'อนุมัติแล้ว / รอ PO',PO_ISSUED:'ออก PO แล้ว / รอรับ',PARTIALLY_RECEIVED:'รับบางส่วน / Back Order',RECEIVED:'พร้อมจบกระบวนการ',COMPLETED:'จบกระบวนการ'})[status]||status;}
 function poReference(row){if(!canViewPrices())return esc(row.po_no||'—');const link=/^https?:\/\//i.test(row.po_link||'')?row.po_link:'';return link||row.po_file_name?`<div class="stack"><strong>${esc(row.po_no||'PO')}</strong>${link?`<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">เปิด Link PO</a>`:''}${row.po_file_name?`<a href="/api/purchase-requisitions/${encodeURIComponent(row.pr_id)}/po-file">${esc(row.po_file_name)}</a>`:''}</div>`:'—';}
 function bindProcurementUi(){
  $('#closePoDialog').addEventListener('click',()=>$('#poDialog').close());$('#poForm').addEventListener('submit',savePurchaseOrder);
@@ -2271,6 +2325,6 @@ function viewPrDetails(id,archived=false){
  $('#prArchiveDetailsTitle').textContent=`${row.pr_no} · ${prStatusLabel(row.status)}`;
  $('#prArchiveDetailsMeta').textContent=`วันที่ขอซื้อ ${formatDateOnly(row.request_date)} • ผู้ขอซื้อ ${row.requester}${row.status==='COMPLETED'?` • จบโดย ${row.completed_by||'—'} • ${row.completed_at?formatDateTime(row.completed_at):'ไม่ระบุเวลาปิดในข้อมูลเดิม'}`:''}`;
  $('#prArchiveDetailsPo').innerHTML=poReference(row);
- const columns=[['item_name','สินค้า'],['supplier','Supplier'],['current_stock','Stock ณ วันขอซื้อ'],['order_qty','จำนวนขอซื้อ'],['received_qty','รับจริง'],['remaining_qty',row.status==='COMPLETED'?'คงค้างตามประวัติ':'ค้างรับ'],['unit','หน่วย'],...(canViewPrices()?[['unit_price','ราคา/หน่วย'],['total_value','มูลค่า'],['reason','เหตุผล']]:[])];
- renderTable($('#prArchiveDetailsTable'),columns,(row.items||[]).map(item=>({...item,remaining_qty:Math.max(0,Number(item.order_qty)-Number(item.received_qty||0)),total_value:Number(item.order_qty)*Number(item.unit_price||0)})),{unit_price:money,total_value:money});$('#prArchiveDetailsDialog').showModal();
+ const columns=[['item_name','สินค้า'],['supplier','Supplier'],['current_stock','Stock ณ วันขอซื้อ'],['order_qty','จำนวนขอซื้อ'],['received_qty','รับจริง'],['remaining_qty',row.status==='COMPLETED'?'คงค้างตามประวัติ':'ค้างรับ'],['unit','หน่วย'],['fulfillment','สถานะรับ'],...(canViewPrices()?[['unit_price','ราคา/หน่วย'],['total_value','มูลค่า'],['reason','เหตุผล']]:[])];
+ renderTable($('#prArchiveDetailsTable'),columns,(row.items||[]).map(item=>({...item,remaining_qty:prLineRemaining(item),total_value:Number(item.order_qty)*Number(item.unit_price||0)})),{unit_price:money,total_value:money,fulfillment:value=>({CANCELLED:'ยกเลิกยอดค้าง',BACK_ORDER:'Back Order'})[value]||'—'});$('#prArchiveDetailsDialog').showModal();
 }
