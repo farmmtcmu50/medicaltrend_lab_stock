@@ -119,6 +119,18 @@ export function stockWorkflow(env,user,helpers){
    const mode=hasSub&&body.unit_mode!=='main'?'sub':'main',factor=hasSub?item.sub_per_main:1;
    const total=integer(qty*(mode==='main'?factor:1),'จำนวนรวม');
    const note=String(body.note||''), rows=newUnits(op,item,total,lot,expiry,note),batch=[];let prQty=0;
+   if (!body.pr_line_id && body.confirm_manual_receipt !== true) {
+    const pending = `SELECT 1 FROM purchase_requisition_items l
+     JOIN purchase_requisitions p ON p.pr_id=l.pr_id
+     JOIN pr_purchase_orders po ON po.pr_id=p.pr_id
+     WHERE p.status IN ('PO_ISSUED','PARTIALLY_RECEIVED')
+       AND l.fulfillment<>'CANCELLED' AND l.received_qty<l.order_qty-0.000000001
+       AND (l.item_id=? OR (COALESCE(l.item_id,'')='' AND l.item_name=? COLLATE NOCASE))`;
+    if (await query(pending,item.item_id,item.reagent_name).first()) {
+     throw fail('สินค้านี้มี PO ค้างรับ กรุณาเลือกใบ PO หรือยืนยันว่าเป็นการรับเข้าทั่วไป',409);
+    }
+    batch.push(guard(op.id,`NOT EXISTS(${pending})`,item.item_id,item.reagent_name));
+   }
    if(body.pr_line_id){
     const line=await query(`SELECT l.*,p.status,po.created_at AS po_version FROM purchase_requisition_items l JOIN purchase_requisitions p ON p.pr_id=l.pr_id JOIN pr_purchase_orders po ON po.pr_id=p.pr_id WHERE l.line_id=?`,body.pr_line_id).first();
     if(line?.fulfillment==='CANCELLED')throw fail('ยอดค้างของรายการนี้ถูกยกเลิกแล้ว',409);
@@ -146,7 +158,7 @@ export function stockWorkflow(env,user,helpers){
    }else printed.push(...labels(rows,item));
    rows.forEach(row=>batch.push(insertUnit(row),remember(op.id,row,'IN_STOCK')));
    batch.push(movement(op.id,'RECEIVE',item,lot,total,note,printed.map(l=>l.code)));
-   return commit(op,body,batch,{labels:printed,total_sub:total,unit:item.sub_unit,item_name:item.reagent_name},{itemId:item.item_id,prLine:body.pr_line_id||null,prQty});
+   return commit(op,body,batch,{labels:printed,total_sub:total,unit:item.sub_unit,item_name:item.reagent_name},{itemId:item.item_id,prLine:body.pr_line_id||null,prQty,manualConfirmed:!body.pr_line_id&&body.confirm_manual_receipt===true});
   },
   async consume(body){
    const kind=body.kind==='DISPOSE'?'DISPOSE':'CONSUME',op=await begin(body,kind);if(op.replay)return op.replay;

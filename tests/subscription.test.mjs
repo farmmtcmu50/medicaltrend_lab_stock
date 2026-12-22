@@ -845,6 +845,13 @@ test('Admin can mark Back Order, cancel outstanding quantities and reset an unre
  const waiting=(await tenantRequest('tenant-a','/api/pr-receiving',{cookie})).data.rows;
  assert.ok(waiting.some(line=>line.line_id===first.lines[0].line_id && line.order_qty===3 && line.received_qty===0));
  const receive={item_id:item,pr_line_id:first.lines[0].line_id,quantity:1,unit_mode:'main',lot:'PO-RESOLUTION',expiry_date:'2030-12-31'};
+ const {pr_line_id,...manualReceipt}=receive;
+ const blocked=await wfPost('/api/receive',manualReceipt,staff);
+ assert.equal(blocked.status,409);
+ assert.match(blocked.data.error,/PO ค้างรับ/);
+ assert.equal((await wfPost('/api/receive',{...manualReceipt,confirm_manual_receipt:true},staff)).status,200);
+ const unchanged=await aDb.prepare('SELECT received_qty FROM purchase_requisition_items WHERE line_id=?').bind(pr_line_id).first();
+ assert.equal(unchanged.received_qty,0);
  assert.equal((await wfPost('/api/receive',receive,cookie)).status,200);
  assert.deepEqual((await report()).map(row=>row.line_id),[first.lines[1].line_id]);
  assert.equal((await first.change('clear_back_order',first.lines[1].line_id)).status,200);

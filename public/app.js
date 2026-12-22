@@ -1007,9 +1007,9 @@ function prRequestActions(row) {
 
 async function completePurchaseRequisition(id,button){
  const row=state.prRequests.find(pr=>pr.pr_id===id);if(!row)return;
- const outstanding=(row.items||[]).filter(item=>Number(item.received_qty)<Number(item.order_qty)-1e-9).length;
- if(outstanding)return toast('ยังมี Back Order รับไม่ครบ ไม่สามารถจบกระบวนการ',true);
- if(!(await confirmBox('จบกระบวนการใบ PR',`ยืนยันปิด ${row.pr_no} ที่รับสินค้าครบแล้วหรือไม่? หลังปิดจะไม่สามารถรับเพิ่มหรือกลับรายการรับของได้`)))return;
+ const outstanding=(row.items||[]).some(item=>prLineRemaining(item)>0);
+ if(outstanding)return toast('ยังมียอดค้างรับที่ยังไม่ยกเลิก ไม่สามารถจบกระบวนการ',true);
+ if(!(await confirmBox('จบกระบวนการใบ PR',`ยืนยันปิด ${esc(row.pr_no)} หลังจัดการยอดค้างครบแล้วหรือไม่? หลังปิดจะไม่สามารถรับเพิ่มหรือกลับรายการรับของได้`)))return;
  button.disabled=true;
  try{await api(`/api/purchase-requisitions/${encodeURIComponent(id)}/complete`,{method:'PUT',body:{}});await refreshPurchaseRequisitions();await refreshReceiptLines($('#receiveForm').item_id.value);state.stockViewsDirty.add('dashboard');toast('จบกระบวนการใบ PR แล้ว');}catch(error){toast(error.message,true);}finally{button.disabled=false;}
 }
@@ -1344,7 +1344,18 @@ function calcPrice(mode) {
 async function receiveStock(e) {
   e.preventDefault();
   try {
-  const res = await stockWrite("/api/receive", formData(e.target));
+  const body = formData(e.target);
+  if (!body.pr_line_id) {
+    await refreshReceiptLines(body.item_id);
+    const orders = [...new Set(receiptMatches(body.item_id).map(line=>line.pr_no))];
+    if (orders.length) {
+      const confirmed = await confirmBox("สินค้านี้มี PO ค้างรับ",
+        `PO อ้างอิง PR ${orders.map(esc).join(", ")}<br>หากเป็นของจาก PO ให้กลับไปเลือกใบในช่องรับเข้า หากเป็นของคนละรายการจัดซื้อ ให้ยืนยันรับเข้าทั่วไป`);
+      if (!confirmed) { e.target.pr_line_id.focus(); return; }
+      body.confirm_manual_receipt = true;
+    }
+  }
+  const res = await stockWrite("/api/receive", body);
   state.lastLabels = res.labels;
   $("#lastLabels").classList.remove("hidden");
   $("#lastLabelsList").innerHTML = res.labels.map((l) => `<span class="chip">${esc(l.code)} ${l.type === "main" ? "(หน่วยหลัก)" : ""}</span>`).join("");
@@ -1987,14 +1998,28 @@ async function refreshCountLots(){
  if($('#countForm').item_id.value!==itemId)return;
  $('#countLotSelect').innerHTML='<option value="">ระบุ Lot / วันหมดอายุเอง</option>'+result.rows.map((row,index)=>`<option value="${index}" data-lot="${esc(row.lot)}" data-expiry="${esc(row.expiry_date)}">${esc(row.lot)} · ${esc(row.expiry_date)} · ${row.quantity} ${esc(item?.sub_unit||'')}</option>`).join('');
 }
-async function refreshReceiptLines(itemId){
- const result=await api('/api/pr-receiving');workflowUi.prLines=result.rows;
- $('#receiveForm').pr_line_id.innerHTML='<option value="">รับเข้าทั่วไป</option>'+result.rows.filter(line=>!line.item_id||line.item_id===itemId).map(line=>`<option value="${esc(line.line_id)}">${esc(line.pr_no)} · ${esc(line.item_name)} · ค้าง ${Number(line.order_qty)-Number(line.received_qty)} ${esc(line.unit)}</option>`).join('');
+function receiptMatches(itemId) {
+ const item = state.items.find(row=>row.item_id===itemId);
+ return workflowUi.prLines.filter(line=>line.item_id===itemId ||
+  (!line.item_id && item && line.item_name.trim().toLowerCase()===item.reagent_name.trim().toLowerCase()));
+}
+async function refreshReceiptLines(itemId) {
+ const item = state.items.find(row=>row.item_id===itemId);
+ const params = new URLSearchParams({item_id:itemId || '',item_name:item?.reagent_name || ''});
+ const result = await api('/api/pr-receiving?'+params);
+ const form = $('#receiveForm');
+ if (form.item_id.value!==itemId) return;
+ workflowUi.prLines = result.rows;
+ const previous = form.pr_line_id.value;
+ form.pr_line_id.innerHTML='<option value="">รับเข้าทั่วไป</option>'+result.rows.filter(line=>!line.item_id||line.item_id===itemId).map(line=>`<option value="${esc(line.line_id)}">${esc(line.pr_no)} · ${esc(line.item_name)} · ค้าง ${prLineRemaining(line)} ${esc(line.unit)}</option>`).join('');
+ if (result.rows.some(line=>line.line_id===previous)) form.pr_line_id.value=previous;
  updateReceiptHint();
 }
 function updateReceiptHint(){
  const form=$('#receiveForm'),line=workflowUi.prLines.find(l=>l.line_id===form.pr_line_id.value);
- $('#prReceiptHint').textContent=line?`ขอซื้อ ${line.order_qty} ${line.unit} · รับแล้ว ${line.received_qty} · ค้างรับ ${Number(line.order_qty)-Number(line.received_qty)} ${line.unit} — ตรวจหน่วยรับเข้าให้ตรงก่อนบันทึก`:'';
+ $('#prReceiptHint').textContent=line
+  ? `ขอซื้อ ${line.order_qty} ${line.unit} · รับแล้ว ${line.received_qty} · ค้างรับ ${prLineRemaining(line)} ${line.unit} — ตรวจหน่วยรับเข้าให้ตรงก่อนบันทึก`
+  : receiptMatches(form.item_id.value).length ? 'สินค้านี้มี PO ค้างรับ หากรับของตาม PO กรุณาเลือกใบก่อนบันทึก' : '';
  const item=state.items.find(i=>i.item_id===form.item_id.value);
  if(line&&item)form.unit_mode.value=line.unit===item.main_unit?'main':'sub';
 }

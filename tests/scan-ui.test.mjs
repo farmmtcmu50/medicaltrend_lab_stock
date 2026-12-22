@@ -309,3 +309,18 @@ test('clicking a PR opens read-only items without printing, with role-safe prici
  vm.runInContext("state.user.role='admin';viewPrDetails('P');",context);assert.ok(context.tableResult.columns.some(([key])=>key==='unit_price'));
  vm.runInContext("viewArchivedPr('P')",context);assert.match(vm.runInContext("$('#prArchiveDetailsTitle').textContent",context),/ARCHIVED/);
 });
+
+test('PR completion reaches the API when the only unreceived quantity was cancelled',async()=>{
+ const {context}=await workflowContext();
+ context.paths=[];
+ vm.runInContext(`
+  state.prRequests=[{pr_id:'P',pr_no:'PR-P',items:[{order_qty:5,received_qty:0,fulfillment:'CANCELLED'}]}];
+  confirmBox=async()=>true;
+  api=async path=>{paths.push(path);};
+  refreshPurchaseRequisitions=async()=>{};
+  refreshReceiptLines=async()=>{};
+  $('#receiveForm').item_id={value:''};
+ `,context);
+ await vm.runInContext("completePurchaseRequisition('P',{})",context);
+ assert.deepEqual(context.paths,['/api/purchase-requisitions/P/complete']);
+});
