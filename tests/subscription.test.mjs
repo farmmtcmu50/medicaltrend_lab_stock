@@ -839,8 +839,18 @@ test('Admin can mark Back Order, cancel outstanding quantities and reset an unre
  const report=async()=>(await tenantRequest('tenant-a','/api/reports/back-orders?q=RESOLVE-PARTIAL',{cookie})).data.rows;
  assert.equal((await report()).length,1);
  assert.equal((await report())[0].remaining_qty,3);
+ assert.equal((await first.change('clear_back_order',first.lines[0].line_id,staff)).status,403);
+ assert.equal((await first.change('clear_back_order',first.lines[0].line_id)).status,200);
+ assert.equal((await report()).length,0);
+ const waiting=(await tenantRequest('tenant-a','/api/pr-receiving',{cookie})).data.rows;
+ assert.ok(waiting.some(line=>line.line_id===first.lines[0].line_id && line.order_qty===3 && line.received_qty===0));
  const receive={item_id:item,pr_line_id:first.lines[0].line_id,quantity:1,unit_mode:'main',lot:'PO-RESOLUTION',expiry_date:'2030-12-31'};
  assert.equal((await wfPost('/api/receive',receive,cookie)).status,200);
+ assert.deepEqual((await report()).map(row=>row.line_id),[first.lines[1].line_id]);
+ assert.equal((await first.change('clear_back_order',first.lines[1].line_id)).status,200);
+ assert.equal((await report()).length,0);
+ assert.equal((await first.change('back_order',first.lines[0].line_id)).status,200);
+ assert.equal((await report())[0].remaining_qty,2);
  assert.equal((await first.change('cancel_po')).status,409);
  assert.equal((await first.change('cancel_line',first.lines[0].line_id)).status,200);
  assert.equal((await wfPost('/api/receive',receive,cookie)).status,409);

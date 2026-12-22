@@ -25,14 +25,14 @@ export async function purchaseOrderFile(env,user,id){
 }
 export async function backOrders(env,user,params){
  const q='%'+String(params.get('q')||'').trim()+'%',supplier=String(params.get('supplier')||'').trim();
- const result=await env.DB.prepare(`SELECT p.pr_id,p.pr_no,o.po_no,o.issued_date,l.line_id,l.item_id,l.item_name,COALESCE(v.name,l.supplier) supplier,i.machine,l.order_qty,l.received_qty,MAX(0,l.order_qty-l.received_qty) remaining_qty,l.unit,l.unit_price,CAST(MAX(0,julianday(date('now'))-julianday(o.issued_date)) AS INTEGER) waiting_days FROM purchase_requisitions p JOIN pr_purchase_orders o ON o.pr_id=p.pr_id JOIN purchase_requisition_items l ON l.pr_id=p.pr_id LEFT JOIN items i ON i.item_id=l.item_id LEFT JOIN suppliers v ON v.supplier_id=l.supplier_id WHERE (p.status='PARTIALLY_RECEIVED' OR (p.status='PO_ISSUED' AND l.fulfillment='BACK_ORDER')) AND l.fulfillment<>'CANCELLED' AND (?='admin' OR p.requested_by=?) AND l.received_qty<l.order_qty-0.000000001 AND (?='' OR COALESCE(v.name,l.supplier)=?) AND (p.pr_no LIKE ? OR o.po_no LIKE ? OR l.item_name LIKE ? OR COALESCE(v.name,l.supplier) LIKE ?) ORDER BY o.issued_date,p.pr_no,l.item_name`).bind(user.role,user.username,supplier,supplier,q,q,q,q).all();
+ const result=await env.DB.prepare(`SELECT p.pr_id,p.pr_no,o.po_no,o.issued_date,o.created_at AS po_version,l.line_id,l.item_id,l.item_name,COALESCE(v.name,l.supplier) supplier,i.machine,l.order_qty,l.received_qty,MAX(0,l.order_qty-l.received_qty) remaining_qty,l.unit,l.unit_price,CAST(MAX(0,julianday(date('now'))-julianday(o.issued_date)) AS INTEGER) waiting_days FROM purchase_requisitions p JOIN pr_purchase_orders o ON o.pr_id=p.pr_id JOIN purchase_requisition_items l ON l.pr_id=p.pr_id LEFT JOIN items i ON i.item_id=l.item_id LEFT JOIN suppliers v ON v.supplier_id=l.supplier_id WHERE (p.status='PARTIALLY_RECEIVED' OR (p.status='PO_ISSUED' AND l.fulfillment='BACK_ORDER')) AND l.fulfillment<>'CANCELLED' AND l.back_order_cleared=0 AND (?='admin' OR p.requested_by=?) AND l.received_qty<l.order_qty-0.000000001 AND (?='' OR COALESCE(v.name,l.supplier)=?) AND (p.pr_no LIKE ? OR o.po_no LIKE ? OR l.item_name LIKE ? OR COALESCE(v.name,l.supplier) LIKE ?) ORDER BY o.issued_date,p.pr_no,l.item_name`).bind(user.role,user.username,supplier,supplier,q,q,q,q).all();
  return {ok:true,rows:result.results.map(row=>{if(user.role==='admin')return {...row,outstanding_value:row.remaining_qty*row.unit_price};const {unit_price,...safe}=row;return safe;}),can_view_prices:user.role==='admin'};
 }
 
 export async function resolvePurchaseOrder(env, user, id, body) {
  if (user.role !== 'admin') throw fail('เฉพาะ Admin จัดการ PO ได้',403);
  const {action, line_id, po_version} = body;
- if (!['cancel_po','cancel_line','back_order'].includes(action)) throw fail('การดำเนินการไม่ถูกต้อง');
+ if (!['cancel_po','cancel_line','back_order','clear_back_order'].includes(action)) throw fail('การดำเนินการไม่ถูกต้อง');
  const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
  if (!reason || reason.length > 500) throw fail('กรุณาระบุเหตุผลไม่เกิน 500 ตัวอักษร');
  const db = env.DB;
@@ -51,18 +51,22 @@ export async function resolvePurchaseOrder(env, user, id, body) {
   `).bind(stamp,id,id,po_version,id));
  } else {
   batch.push(db.prepare(`
-   UPDATE purchase_requisition_items SET fulfillment=?
+   UPDATE purchase_requisition_items SET fulfillment=?, back_order_cleared=?
    WHERE pr_id=? AND line_id=? AND fulfillment<>'CANCELLED' AND received_qty<order_qty-0.000000001
+     AND (?=0 OR (back_order_cleared=0 AND (fulfillment='BACK_ORDER' OR EXISTS(
+       SELECT 1 FROM purchase_requisitions WHERE pr_id=? AND status='PARTIALLY_RECEIVED'
+     ))))
      AND EXISTS(SELECT 1 FROM purchase_requisitions p JOIN pr_purchase_orders o ON o.pr_id=p.pr_id
        WHERE p.pr_id=? AND p.status IN ('PO_ISSUED','PARTIALLY_RECEIVED') AND o.created_at=?)
-  `).bind(action === 'cancel_line' ? 'CANCELLED' : 'BACK_ORDER',id,line_id || '',id,po_version));
+  `).bind(({cancel_line:'CANCELLED',back_order:'BACK_ORDER',clear_back_order:''})[action],
+    Number(action === 'clear_back_order'),id,line_id || '',Number(action === 'clear_back_order'),id,id,po_version));
  }
  batch.push(db.prepare('INSERT INTO workflow_guards(operation_id,ok) VALUES(?,changes()=1)').bind(operation));
  if (action === 'cancel_po') {
   batch.push(
    db.prepare('DELETE FROM pr_purchase_orders WHERE pr_id=?').bind(id),
    db.prepare('DELETE FROM pr_delivery_terms WHERE pr_id=?').bind(id),
-   db.prepare("UPDATE purchase_requisition_items SET fulfillment='' WHERE pr_id=?").bind(id),
+   db.prepare("UPDATE purchase_requisition_items SET fulfillment='',back_order_cleared=0 WHERE pr_id=?").bind(id),
   );
  } else {
   batch.push(db.prepare(`UPDATE purchase_requisitions SET status=${receiptStageSql},updated_at=? WHERE pr_id=?`).bind(stamp,id));

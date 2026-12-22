@@ -2272,7 +2272,7 @@ function openPrSuggestionDetails(itemId){
  $('#prSuggestionDetailsDialog').showModal();
 }
 
-function prStatusLabel(status){return ({PENDING:'รออนุมัติ',APPROVED:'อนุมัติแล้ว / รอ PO',PO_ISSUED:'ออก PO แล้ว / รอรับ',PARTIALLY_RECEIVED:'รับบางส่วน / Back Order',RECEIVED:'พร้อมจบกระบวนการ',COMPLETED:'จบกระบวนการ'})[status]||status;}
+function prStatusLabel(status){return ({PENDING:'รออนุมัติ',APPROVED:'อนุมัติแล้ว / รอ PO',PO_ISSUED:'ออก PO แล้ว / รอรับ',PARTIALLY_RECEIVED:'รับบางส่วน / รอรับเพิ่ม',RECEIVED:'พร้อมจบกระบวนการ',COMPLETED:'จบกระบวนการ'})[status]||status;}
 function poReference(row){if(!canViewPrices())return esc(row.po_no||'—');const link=/^https?:\/\//i.test(row.po_link||'')?row.po_link:'';return link||row.po_file_name?`<div class="stack"><strong>${esc(row.po_no||'PO')}</strong>${link?`<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">เปิด Link PO</a>`:''}${row.po_file_name?`<a href="/api/purchase-requisitions/${encodeURIComponent(row.pr_id)}/po-file">${esc(row.po_file_name)}</a>`:''}</div>`:'—';}
 function bindProcurementUi(){
  $('#closePoDialog').addEventListener('click',()=>$('#poDialog').close());$('#poForm').addEventListener('submit',savePurchaseOrder);
@@ -2290,9 +2290,24 @@ async function refreshBackOrders(){
  const form=$('#backOrdersForm'),params=new URLSearchParams(formData(form));$('#printBackOrdersBtn').disabled=true;
  try{const result=await api('/api/reports/back-orders?'+params);state.backOrders=result.rows;
  const selected=form.supplier.value;form.supplier.innerHTML='<option value="">ทุก Supplier</option>'+[...new Set([...(state.suppliers||[]).map(row=>row.name),...result.rows.map(row=>row.supplier)])].map(name=>`<option value="${esc(name)}">${esc(name)}</option>`).join('');form.supplier.value=selected;
- const columns=[['pr_no','PR'],['po_no','PO'],['issued_date','วันที่ออก PO'],['supplier','Supplier'],['item_name','สินค้า'],['order_qty','ขอซื้อ'],['received_qty','รับแล้ว'],['remaining_qty','Back Order'],['unit','หน่วย'],['waiting_days','วันนับจากออก PO'],...(result.can_view_prices?[['outstanding_value','มูลค่าค้างรับ']]:[]),['actions','รับสินค้า']];
- renderTable($('#backOrdersTable'),columns,result.rows,{outstanding_value:money,actions:(_,row)=>`<button data-back-order-receive="${esc(row.pr_id)}">รับเข้า</button>`});
+ const columns=[['pr_no','PR'],['po_no','PO'],['issued_date','วันที่ออก PO'],['supplier','Supplier'],['item_name','สินค้า'],['order_qty','ขอซื้อ'],['received_qty','รับแล้ว'],['remaining_qty','Back Order'],['unit','หน่วย'],['waiting_days','วันนับจากออก PO'],...(result.can_view_prices?[['outstanding_value','มูลค่าค้างรับ']]:[]),['actions','จัดการ']];
+ renderTable($('#backOrdersTable'),columns,result.rows,{outstanding_value:money,actions:(_,row)=>`<div class="row-actions"><button data-back-order-receive="${esc(row.pr_id)}">รับเข้า</button>
+  ${canViewPrices() ? `<button type="button" data-clear-back-order="${esc(row.line_id)}">ลบออกจาก Back Order</button>` : ''}</div>`});
  $$('[data-back-order-receive]').forEach(button=>button.addEventListener('click',async()=>{await refreshPurchaseRequisitions();await openPrReceiving(button.dataset.backOrderReceive);}));
+ $$('[data-clear-back-order]',$('#backOrdersTable')).forEach(button=>button.addEventListener('click',async()=>{
+  const row = result.rows.find(item=>item.line_id===button.dataset.clearBackOrder);
+  const reason = window.prompt(`นำ ${row.item_name} กลับไปรอรับจาก PO เดิม\nระบุเหตุผล`);
+  if (!reason?.trim()) return;
+  button.disabled = true;
+  try {
+   await api(`/api/purchase-requisitions/${encodeURIComponent(row.pr_id)}/po-resolution`,{method:'PUT',body:{
+    action:'clear_back_order',line_id:row.line_id,po_version:row.po_version,reason:reason.trim(),
+   }});
+   await refreshBackOrders();
+   toast('ย้ายรายการกลับไปรอรับจาก PO แล้ว');
+  } catch (error) { toast(error.message,true); }
+  finally { button.disabled = false; }
+ }));
  $('#backOrdersSummary').textContent=`ค้าง ${result.rows.length} รายการ ใน ${new Set(result.rows.map(row=>row.pr_id)).size} ใบ PR • Supplier: ${selected||'ทั้งหมด'} • ณ ${formatDateTime(new Date().toISOString())}`;$('#printBackOrdersBtn').disabled=false;
  }catch(error){state.backOrders=null;$('#backOrdersTable').innerHTML='';$('#backOrdersSummary').textContent=error.message;throw error;}
 }
