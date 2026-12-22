@@ -740,9 +740,8 @@ dialog { max-width:calc(100vw - 24px); max-height:calc(100dvh - 32px); overflow:
 dialog > .panel { margin-bottom:0; }
 dialog h3,dialog h4 { overflow-wrap:anywhere; }
 dialog .table-wrap { max-height:min(58dvh,560px); margin:12px 0; }
-#prReceivingTable td:first-child { width:38%; }
 #prReceivingTable td:last-child { min-width:90px; }
-#prReceivingTable th,#prReceivingTable td { padding:10px; }
+#prReceivingTable th,#prReceivingTable td { padding:8px; }
 .page-head { flex-wrap:wrap; }
 .page-head > div:first-child { min-width:0; flex:1 1 200px; }
 .toolbar { min-width:0; flex-wrap:wrap; overflow:visible; }
@@ -1088,3 +1087,23 @@ th[data-key="select"] { width:44px; min-width:44px; }
   align-items: center;
 }
 #supplierReviewDialog .review-remove-file input { width: auto; min-height: auto; }
+
+#prReceivingTable .row-actions {
+  flex-wrap: nowrap;
+  align-items: center;
+  min-width: max-content;
+  max-width: none;
+  gap: 5px;
+  white-space: nowrap;
+}
+#prReceivingTable .row-actions button {
+  flex-shrink: 0;
+  padding-inline: 8px;
+}
+.pr-receiving-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}

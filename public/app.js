@@ -2032,7 +2032,7 @@ async function openPrReceiving(prId){
  });
  const adminActions = $('#prReceivingAdmin');
  adminActions.innerHTML = admin && row.po_version && !row.has_receipt_history && !lines.some(line=>line.received_qty>0)
-  ? '<button type="button" class="danger" data-po-action="cancel_po">ยกเลิก PO และกลับไปรออนุมัติ</button>' : '';
+  ? '<button type="button" class="danger" data-po-action="cancel_po">ยกเลิก PO</button>' : '';
  const dialog = $('#prReceivingDialog');
  $$('[data-po-action]',dialog).forEach(button=>button.addEventListener('click',async()=>{
   const {poAction,lineId} = button.dataset;
