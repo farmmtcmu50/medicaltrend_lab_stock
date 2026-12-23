@@ -120,7 +120,7 @@ export function createSupplierReviews({state,$,$$,api,esc,formatDateOnly,formatD
       ${item.samples} ครั้งรับ · A ${item.grades.A} / B ${item.grades.B} / C ${item.grades.C}</li>`).join('')}</ul></details>` : ''}
       ${shelf.rows.length ? `<details class="review-orders"><summary>ดู Shelf life ทุกครั้งรับ ${shelf.rows.length} รายการ</summary>
       <ul>${shelf.rows.map(row=>`<li><strong>${esc(row.item_name || row.item_id)}</strong> · Lot ${esc(row.lot || '—')}<br>
-      รับ ${date(row.received_date)} · หมดอายุ ${date(row.expiry_date)} · ${scoreText(row.days)} วัน · ${gradeText(row.grade)}<br>
+      รับ ${date(row.received_date)} · หมดอายุ ${date(row.expiry_date)}${row.date_issue ? ` · ${esc(row.date_issue)}` : ''} · ${scoreText(row.days)} วัน · ${gradeText(row.grade)}<br>
       จำนวน ${scoreText(row.quantity)} ${esc(row.unit || '')} · ${esc(row.po_no || row.pr_no || 'รับเข้าทั่วไป')}</li>`).join('')}</ul></details>` : ''}
     </section>`;
   }

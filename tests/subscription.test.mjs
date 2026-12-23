@@ -900,6 +900,9 @@ test('annual Shelf life uses original receipt evidence, Thai dates and original 
   await aDb.prepare(`INSERT INTO stock_operations(operation_id,request_id,username,kind,created_at,item_id,payload_hash,response_json,reversed_by)
    VALUES(?,?,'admin','RECEIVE',?,'shelf-item','',?,?)`).bind(id,id,time,JSON.stringify(response),reversed).run();
  }
+ const invalidReceipt=await wfPost('/api/receive',{item_id:workflowItem,quantity:1,lot:'INVALID-BE',expiry_date:'2572-06-23'},cookie);
+ assert.equal(invalidReceipt.status,400);
+ assert.match(invalidReceipt.data.error,/ค.ศ./);
  const path='/api/supplier-reviews?year=2026&supplier_id='+vendor;
  const detail=await tenantRequest('tenant-a',path,{cookie});
  assert.equal(detail.status,200,JSON.stringify(detail.data));

@@ -5,6 +5,15 @@ export function shelfLifeGrade(days) {
   return days >= 180 ? 'A' : days >= 120 ? 'B' : 'C';
 }
 
+export function receiptShelfLife(expiry,received) {
+  const valid = value => typeof value==='string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    Number(value.slice(0,4))>=1900 && Number(value.slice(0,4))<=2199 &&
+    Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10)===value;
+  if (!valid(expiry) || !valid(received)) return {days:null,grade:null,date_issue:'วันที่ไม่ถูกต้องหรือปีไม่อยู่ในช่วง ค.ศ. 1900–2199'};
+  const days = Math.round((Date.parse(expiry)-Date.parse(received))/DAY);
+  return {days,grade:shelfLifeGrade(days),date_issue:null};
+}
+
 export function summarizeShelfLife(rows) {
   const valid = rows.filter(row=>Number.isFinite(row.days));
   const average = valid.length ? valid.reduce((sum,row)=>sum+row.days,0)/valid.length : null;
@@ -44,13 +53,7 @@ async function shelfLifeRows(env,start,end,supplierId=null) {
       AND (? IS NULL OR json_extract(o.response_json,'$.labels[0].item.supplier_id')=?)
     ORDER BY o.created_at DESC,o.operation_id
   `).bind(from,to,supplierId,supplierId).all();
-  return results.map(row=>{
-    const expiry = row.expiry_date;
-    const valid = typeof expiry==='string' && /^\d{4}-\d{2}-\d{2}$/.test(expiry) &&
-      Number.isFinite(Date.parse(expiry)) && new Date(expiry).toISOString().slice(0,10)===expiry;
-    const days = valid ? Math.round((Date.parse(expiry)-Date.parse(row.received_date))/DAY) : null;
-    return {...row,days,grade:shelfLifeGrade(days)};
-  });
+  return results.map(row=>({...row,...receiptShelfLife(row.expiry_date,row.received_date)}));
 }
 function groupShelfLife(rows) {
   const suppliers = new Map();

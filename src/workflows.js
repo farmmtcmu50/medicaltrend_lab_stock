@@ -1,4 +1,4 @@
-import {shelfLifeGrade} from './shelf-life.js';
+import {receiptShelfLife} from './shelf-life.js';
 import { receiptStageSql } from './procurement.js';
 // Stock changes, their exact QR membership, audit and replay response commit together.
 const timestamp = () => new Date().toISOString();
@@ -8,7 +8,7 @@ const integer = (value, label, min=1, max=2000) => {
  const n=Number(value); if(!Number.isSafeInteger(n)||n<min||n>max) throw fail(`${label}ต้องเป็นจำนวนเต็ม ${min}–${max}`); return n;
 };
 const reason = (value) => {const s=String(value||'').trim();if(s.length<3||s.length>500)throw fail('กรุณาระบุเหตุผล 3–500 ตัวอักษร');return s;};
-const date = (s) => {if(!/^\d{4}-\d{2}-\d{2}$/.test(s||'')||!Number.isFinite(new Date(s).getTime())||new Date(s).toISOString().slice(0,10)!==s)throw fail('วันหมดอายุไม่ถูกต้อง');return s;};
+const date = (s) => {if(!/^\d{4}-\d{2}-\d{2}$/.test(s||'')||!Number.isFinite(new Date(s).getTime())||new Date(s).toISOString().slice(0,10)!==s||Number(s.slice(0,4))<1900||Number(s.slice(0,4))>2199)throw fail('วันหมดอายุต้องเป็น ค.ศ. 1900–2199 กรุณาตรวจปี พ.ศ./ค.ศ.');return s;};
 async function hash(value){const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value)));return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');}
 export function stockWorkflow(env,user,helpers){
  const db=env.DB, query=(sql,...args)=>db.prepare(sql).bind(...args);
@@ -62,12 +62,11 @@ export function stockWorkflow(env,user,helpers){
   },
   async history(request){
    const params=new URL(request.url).searchParams, [cursor,cursorId]=(params.get('before')||'9999|').split('|');
-   const rows=await query(`SELECT o.operation_id,o.request_id,o.username,o.kind,o.created_at,o.item_id,o.reason,o.reverses_id,o.reversed_by,COALESCE((SELECT lot FROM movements m WHERE m.movement_id=o.operation_id),'') AS lot,CASE WHEN o.kind='RECEIVE' THEN
-    CAST(julianday(json_extract(o.response_json,'$.labels[0].expiry'))-julianday(date(o.created_at,'+7 hours')) AS INTEGER)
-    END AS shelf_life_days,i.reagent_name,i.sub_unit AS unit,(SELECT COUNT(*) FROM stock_operation_units u WHERE u.operation_id=o.operation_id) AS quantity FROM stock_operations o LEFT JOIN items i ON i.item_id=o.item_id WHERE (o.created_at<? OR (o.created_at=? AND o.operation_id<?)) ORDER BY o.created_at DESC,o.operation_id DESC LIMIT 100`,cursor,cursor,cursorId||'').all();
+   const rows=await query(`SELECT o.operation_id,o.request_id,o.username,o.kind,o.created_at,o.item_id,o.reason,o.reverses_id,o.reversed_by,COALESCE((SELECT lot FROM movements m WHERE m.movement_id=o.operation_id),'') AS lot,CASE WHEN o.kind='RECEIVE' THEN json_extract(o.response_json,'$.labels[0].expiry') END AS received_expiry,
+    date(o.created_at,'+7 hours') AS receipt_date,i.reagent_name,i.sub_unit AS unit,(SELECT COUNT(*) FROM stock_operation_units u WHERE u.operation_id=o.operation_id) AS quantity FROM stock_operations o LEFT JOIN items i ON i.item_id=o.item_id WHERE (o.created_at<? OR (o.created_at=? AND o.operation_id<?)) ORDER BY o.created_at DESC,o.operation_id DESC LIMIT 100`,cursor,cursor,cursorId||'').all();
    const history = rows.results.map(row=>{
-    const days=row.shelf_life_days==null?null:Number(row.shelf_life_days);
-    return {...row,shelf_life_days:days,shelf_life_grade:shelfLifeGrade(days)};
+    const shelf = row.kind==='RECEIVE' ? receiptShelfLife(row.received_expiry,row.receipt_date) : {days:null,grade:null,date_issue:null};
+    return {...row,shelf_life_days:shelf.days,shelf_life_grade:shelf.grade,shelf_life_issue:shelf.date_issue};
    });
    return {ok:true,rows:user.role==='admin'?history:history.map(({reason,...row})=>row),next_cursor:rows.results.length===100?rows.results.at(-1).created_at+'|'+rows.results.at(-1).operation_id:null};
   },

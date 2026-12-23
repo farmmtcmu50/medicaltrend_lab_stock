@@ -63,7 +63,7 @@ export function createShelfLifeReport({$,$$,api,esc,renderTable,state,formatDate
     renderTable($('#shelfLifeItemsTable'),[['item_name','สินค้า'],...summaryColumns],summaryRows(data.items),format);
     renderTable($('#shelfLifeReceiptsTable'),[
       ['received_date','วันที่รับ'],['supplier_name','Supplier'],['item_name','สินค้า'],['lot','Lot'],
-      ['expiry_date','หมดอายุ'],['days','Shelf life (วัน)'],['grade','เกรด'],
+      ['expiry_date','หมดอายุ'],['date_issue','ตรวจสอบวันที่'],['days','Shelf life (วัน)'],['grade','เกรด'],
       ['quantity','จำนวน'],['unit','หน่วย'],['pr_no','PR'],['po_no','PO'],
     ],data.rows,{received_date:date,expiry_date:date,days:number,quantity:number,grade});
   }
