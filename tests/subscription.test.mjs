@@ -880,3 +880,46 @@ test('Admin can mark Back Order, cancel outstanding quantities and reset an unre
  assert.equal((await put(second.path+'/po',{issued_date:'2025-12-03',link:'https://example.com/reissued'})).status,200);
  assert.equal((await second.change('cancel_po')).status,409);
 });
+
+test('annual Shelf life uses original receipt evidence, Thai dates and original suppliers',async()=>{
+ const cookie=await wfAuth();
+ const vendor='shelf-life-vendor',other='shelf-life-other';
+ for(const [id,name] of [[vendor,'Shelf life vendor'],[other,'Shelf life other']])await aDb.prepare(
+  'INSERT INTO suppliers(supplier_id,name,created_at,updated_at) VALUES(?,?,?,?)'
+ ).bind(id,name,'2025-01-01','2025-01-01').run();
+ for (const [id,time,expiry,reversed,supplier] of [
+  ['shelf-A','2025-12-31T18:00:00.000Z','2026-06-30','',vendor],
+  ['shelf-B','2026-01-01T01:00:00.000Z','2026-05-01','',vendor],
+  ['shelf-C','2026-01-02T01:00:00.000Z','2026-03-03','',vendor],
+  ['shelf-reversed','2026-01-02T01:00:00.000Z','2029-01-01','reversed',vendor],
+  ['shelf-other','2026-01-02T01:00:00.000Z','2029-01-01','',other],
+  ['shelf-missing','2026-01-02T01:00:00.000Z',null,'',vendor],
+ ]) {
+  const response={item_name:'Original item',total_sub:id==='shelf-A'?100:1,unit:'TEST',
+   labels:[{item:{supplier_id:supplier},lot:id,expiry}]};
+  await aDb.prepare(`INSERT INTO stock_operations(operation_id,request_id,username,kind,created_at,item_id,payload_hash,response_json,reversed_by)
+   VALUES(?,?,'admin','RECEIVE',?,'shelf-item','',?,?)`).bind(id,id,time,JSON.stringify(response),reversed).run();
+ }
+ const path='/api/supplier-reviews?year=2026&supplier_id='+vendor;
+ const detail=await tenantRequest('tenant-a',path,{cookie});
+ assert.equal(detail.status,200,JSON.stringify(detail.data));
+ assert.equal(detail.data.shelf_life.summary.samples,3);
+ assert.equal(detail.data.shelf_life.summary.unknown,1);
+ assert.deepEqual(detail.data.shelf_life.summary.grades,{A:1,B:1,C:1});
+ assert.equal(detail.data.shelf_life.summary.average_days,120);
+ assert.equal(detail.data.shelf_life.rows.find(row=>row.operation_id==='shelf-A').received_date,'2026-01-01');
+ const cards=await tenantRequest('tenant-a','/api/supplier-reviews?year=2026',{cookie});
+ assert.equal(cards.data.rows.find(row=>row.supplier_id===vendor).shelf_life.average_days,120);
+ const login=await mf.dispatchFetch('https://tenant-a.example/api/login',{
+  method:'POST',headers:{origin:'https://tenant-a.example','content-type':'application/json','cf-connecting-ip':'192.0.2.200'},
+  body:JSON.stringify({username:'wf-staff',password}),
+ });
+ assert.equal(login.status,200);
+ const staff=login.headers.get('set-cookie').split(';')[0];
+ const safe=await tenantRequest('tenant-a',path,{cookie:staff});
+ assert.equal(safe.status,200,JSON.stringify(safe.data));
+ assert.equal(safe.data.shelf_life.summary.average_days,120);
+ assert.ok(!JSON.stringify(safe.data.shelf_life).includes('unit_price'));
+ const previous=await tenantRequest('tenant-a','/api/supplier-reviews?year=2025&supplier_id='+vendor,{cookie});
+ assert.equal(previous.data.shelf_life.summary.samples,0);
+});

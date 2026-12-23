@@ -1958,7 +1958,7 @@ async function refreshOperations(append=false){
  const res=await api('/api/operations'+(append&&workflowUi.cursor?`?before=${encodeURIComponent(workflowUi.cursor)}`:''));
  workflowUi.operations=append?[...workflowUi.operations,...res.rows]:res.rows;workflowUi.cursor=res.next_cursor;
  $('#moreOperationsBtn').hidden=!res.next_cursor;
- renderTable($('#operationsTable'),[['created_at','เวลา'],['kind','ประเภท'],['reagent_name','สินค้า'],['lot','Lot'],['quantity','จำนวน'],['unit','หน่วย'],['username','ผู้ทำรายการ'],...(canViewPrices()?[['reason','เหตุผล']]:[]),['operation_id','รหัสรายการ'],['action','การดำเนินการ']],workflowUi.operations,{
+ renderTable($('#operationsTable'),[['created_at','เวลา'],['kind','ประเภท'],['reagent_name','สินค้า'],['lot','Lot'],['quantity','จำนวน'],['unit','หน่วย'],['shelf_life_days','Shelf life (วัน)'],['shelf_life_grade','เกรด'],['username','ผู้ทำรายการ'],...(canViewPrices()?[['reason','เหตุผล']]:[]),['operation_id','รหัสรายการ'],['action','การดำเนินการ']],workflowUi.operations,{
   kind:workflowTypeLabel,
   action:(_,row)=>`<button data-detail-operation="${esc(row.operation_id)}">ดู QR</button>`+(row.reversed_by?'กลับรายการแล้ว':state.user.role==='admin'&&['RECEIVE','CONSUME','DISPOSE','ADJUSTMENT'].includes(row.kind)?`<button data-reverse-operation="${esc(row.operation_id)}">กลับรายการ</button>`:''),
  });

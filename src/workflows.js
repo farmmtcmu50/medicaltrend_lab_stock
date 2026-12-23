@@ -1,3 +1,4 @@
+import {shelfLifeGrade} from './shelf-life.js';
 import { receiptStageSql } from './procurement.js';
 // Stock changes, their exact QR membership, audit and replay response commit together.
 const timestamp = () => new Date().toISOString();
@@ -61,8 +62,14 @@ export function stockWorkflow(env,user,helpers){
   },
   async history(request){
    const params=new URL(request.url).searchParams, [cursor,cursorId]=(params.get('before')||'9999|').split('|');
-   const rows=await query(`SELECT o.operation_id,o.request_id,o.username,o.kind,o.created_at,o.item_id,o.reason,o.reverses_id,o.reversed_by,COALESCE((SELECT lot FROM movements m WHERE m.movement_id=o.operation_id),'') AS lot,i.reagent_name,i.sub_unit AS unit,(SELECT COUNT(*) FROM stock_operation_units u WHERE u.operation_id=o.operation_id) AS quantity FROM stock_operations o LEFT JOIN items i ON i.item_id=o.item_id WHERE (o.created_at<? OR (o.created_at=? AND o.operation_id<?)) ORDER BY o.created_at DESC,o.operation_id DESC LIMIT 100`,cursor,cursor,cursorId||'').all();
-   return {ok:true,rows:user.role==='admin'?rows.results:rows.results.map(({reason,...row})=>row),next_cursor:rows.results.length===100?rows.results.at(-1).created_at+'|'+rows.results.at(-1).operation_id:null};
+   const rows=await query(`SELECT o.operation_id,o.request_id,o.username,o.kind,o.created_at,o.item_id,o.reason,o.reverses_id,o.reversed_by,COALESCE((SELECT lot FROM movements m WHERE m.movement_id=o.operation_id),'') AS lot,CASE WHEN o.kind='RECEIVE' THEN
+    CAST(julianday(json_extract(o.response_json,'$.labels[0].expiry'))-julianday(date(o.created_at,'+7 hours')) AS INTEGER)
+    END AS shelf_life_days,i.reagent_name,i.sub_unit AS unit,(SELECT COUNT(*) FROM stock_operation_units u WHERE u.operation_id=o.operation_id) AS quantity FROM stock_operations o LEFT JOIN items i ON i.item_id=o.item_id WHERE (o.created_at<? OR (o.created_at=? AND o.operation_id<?)) ORDER BY o.created_at DESC,o.operation_id DESC LIMIT 100`,cursor,cursor,cursorId||'').all();
+   const history = rows.results.map(row=>{
+    const days=row.shelf_life_days==null?null:Number(row.shelf_life_days);
+    return {...row,shelf_life_days:days,shelf_life_grade:shelfLifeGrade(days)};
+   });
+   return {ok:true,rows:user.role==='admin'?history:history.map(({reason,...row})=>row),next_cursor:rows.results.length===100?rows.results.at(-1).created_at+'|'+rows.results.at(-1).operation_id:null};
   },
   async details(id){return {ok:true,rows:(await query('SELECT u.barcode,u.after_status,s.status AS current_status FROM stock_operation_units u LEFT JOIN stock_units s ON s.barcode=u.barcode WHERE u.operation_id=? ORDER BY u.barcode LIMIT 2000',id).all()).results};},
   async disposeExpired(body){

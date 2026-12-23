@@ -56,7 +56,7 @@ export function createSupplierReviews({state,$,$$,api,esc,formatDateOnly,formatD
     const {year,rows} = overview;
     const filters = $('#supplierReviewFilters');
     const query = filters.elements.query.value.trim().toLocaleLowerCase();
-    const targets = rows.filter(row => filters.elements.scope.value === 'all' || row.po_count || row.status);
+    const targets = rows.filter(row => filters.elements.scope.value === 'all' || row.po_count || row.status || row.shelf_life?.samples || row.shelf_life?.unknown);
     const visible = targets.filter(row => row.name.toLocaleLowerCase().includes(query));
     const count = status => targets.filter(row => row.status === status).length;
     $('#supplierReviewStatus').textContent = `ปี ${year} · แสดง ${visible.length} จาก ${targets.length} ผู้ขาย · ยังไม่เริ่ม ${count(null)} · ร่าง ${count('DRAFT')} · รออนุมัติ ${count('SUBMITTED')} · อนุมัติแล้ว ${count('APPROVED')}`;
@@ -65,6 +65,8 @@ export function createSupplierReviews({state,$,$$,api,esc,formatDateOnly,formatD
         <h3>${esc(row.name)}</h3>
         <p>${statusLabels[row.status] || 'ยังไม่เริ่ม'} · ${row.po_count} PO
         ${row.status === 'APPROVED' && row.final_score != null ? ' · ' + scoreText(row.final_score) + ' / 100' : ''}</p>
+        ${row.shelf_life?.samples ? `<p>Shelf life เฉลี่ย <strong>${scoreText(row.shelf_life.average_days)} วัน</strong> · เกรด ${esc(row.shelf_life.grade)}<br>
+        A ${row.shelf_life.grades.A} · B ${row.shelf_life.grades.B} · C ${row.shelf_life.grades.C} · ${row.shelf_life.samples} ครั้งรับ</p>` : '<p>Shelf life — ยังไม่มีข้อมูลรับเข้าที่คำนวณได้</p>'}
         <button type="button" data-review-supplier="${esc(row.supplier_id)}">${row.status ? 'เปิดใบประเมิน' : 'เริ่มประเมิน'}</button>
       </article>`).join('') || '<p>ไม่พบ Supplier ตามตัวกรอง</p>';
     $$('[data-review-supplier]',$('#supplierReviewResults')).forEach(button =>
@@ -99,6 +101,27 @@ export function createSupplierReviews({state,$,$$,api,esc,formatDateOnly,formatD
         <ul>${orders.map(order=>`<li><strong>${esc(order.po_no || order.pr_no)}</strong>${order.po_no ? ' · '+esc(order.pr_no) : ''}<br>
         ออก PO ${date(order.issued_date)} · นัดส่ง ${date(order.expected_date)} · รับครบ ${date(order.received_date)}<br>
         ${esc(deliveryLabels[order.result])}</li>`).join('')}</ul></details>` : '<p>ไม่พบ PO ในรอบประเมิน</p>'}
+    </section>`;
+  }
+
+  function shelfLifeEvidence(data) {
+    const shelf = data.shelf_life;
+    if (!shelf) return '';
+    const summary = shelf.summary;
+    const gradeText = grade => grade ? `เกรด ${esc(grade)}` : '—';
+    return `<section class="panel">
+      <h4>Shelf life เมื่อส่งมอบ · ปี ${shelf.year}</h4>
+      <p>เฉลี่ย <strong>${scoreText(summary.average_days)} วัน</strong> · ${gradeText(summary.grade)}<br>
+      A ${summary.grades.A} · B ${summary.grades.B} · C ${summary.grades.C} · คำนวณได้ ${summary.samples} ครั้งรับ · ไม่ทราบวันหมดอายุ ${summary.unknown} ครั้งรับ</p>
+      <p>วันหมดอายุ − วันที่รับจริง (เวลาไทย) · A ≥180 วัน · B 120–179 วัน · C &lt;120 วัน<br>
+      เฉลี่ยต่อครั้งรับของสินค้าแต่ละรายการ รวมรับเข้าทั่วไปและจาก PO โดยตัดรายการที่กลับรายการแล้วออก · ข้อมูลตามวันที่รับเข้าของปีที่เลือก</p>
+      ${shelf.items.length ? `<details class="review-orders"><summary>ค่าเฉลี่ยแยกตามสินค้า ${shelf.items.length} รายการ</summary>
+      <ul>${shelf.items.map(item=>`<li><strong>${esc(item.item_name || item.item_id)}</strong> · ${scoreText(item.average_days)} วัน · ${gradeText(item.grade)}<br>
+      ${item.samples} ครั้งรับ · A ${item.grades.A} / B ${item.grades.B} / C ${item.grades.C}</li>`).join('')}</ul></details>` : ''}
+      ${shelf.rows.length ? `<details class="review-orders"><summary>ดู Shelf life ทุกครั้งรับ ${shelf.rows.length} รายการ</summary>
+      <ul>${shelf.rows.map(row=>`<li><strong>${esc(row.item_name || row.item_id)}</strong> · Lot ${esc(row.lot || '—')}<br>
+      รับ ${date(row.received_date)} · หมดอายุ ${date(row.expiry_date)} · ${scoreText(row.days)} วัน · ${gradeText(row.grade)}<br>
+      จำนวน ${scoreText(row.quantity)} ${esc(row.unit || '')} · ${esc(row.po_no || row.pr_no || 'รับเข้าทั่วไป')}</li>`).join('')}</ul></details>` : ''}
     </section>`;
   }
 
@@ -151,7 +174,7 @@ export function createSupplierReviews({state,$,$$,api,esc,formatDateOnly,formatD
       ${review?.approved_at ? `<p>อนุมัติโดย ${esc(review.approved_by)} · ${esc(formatDateTime(review.approved_at))}</p>` : ''}
       ${review?.was_returned ? '<p>Admin ส่งกลับมาทบทวน</p>' : ''}
       ${review?.review_note ? `<p class="review-note">เหตุผลที่ส่งกลับ ${esc(review.review_note)}</p>` : ''}
-      ${deliveryEvidence(metrics)}<div class="supplier-review-grid">${sections}</div>
+      ${deliveryEvidence(metrics)}${shelfLifeEvidence(data)}<div class="supplier-review-grid">${sections}</div>
       <section class="panel stack"><h4>ข้อสรุปการประเมิน</h4>${outcome}</section>`;
   }
 

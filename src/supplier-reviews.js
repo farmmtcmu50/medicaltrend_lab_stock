@@ -1,3 +1,4 @@
+import {supplierShelfLife} from './shelf-life.js';
 const EPSILON = 1e-9;
 const fail = (message, status = 400) => Object.assign(new Error(message), {status});
 export const REVIEW_CRITERIA = {delivery: 35, quality: 30, commercial: 20, service: 15};
@@ -109,7 +110,11 @@ async function overview(env, year, admin) {
     LEFT JOIN supplier_reviews r ON r.supplier_id=s.supplier_id AND r.review_year=?
     ORDER BY s.name COLLATE NOCASE
   `).bind(start,end,start,end,year,year).all();
-  return {year, rows:admin ? rows : rows.map(({final_score,...row})=>row)};
+  const shelf = await supplierShelfLife(env,year);
+  const summaries = rows.map(row=>({...row,shelf_life:shelf.suppliers[row.supplier_id] || {
+    samples:0,unknown:0,average_days:null,grade:null,grades:{A:0,B:0,C:0},
+  }}));
+  return {year, rows:admin ? summaries : summaries.map(({final_score,...row})=>row)};
 }
 
 function textField(value, max) {
@@ -213,6 +218,7 @@ export async function supplierReviewApi(request, env, user, readBody) {
     const review = publicReview(row,admin);
     return {year, supplier_id:id, supplier_name:review?.supplier_name || supplier.name, review, attachments:admin ? attachments : attachments.filter(file=>file.criterion!=='commercial').map(({criterion})=>({criterion})),
       metrics: review?.metrics || await deliveryMetrics(env,id,year),
+      shelf_life: await supplierShelfLife(env,year,id),
       can_edit: !row || (row.status === 'DRAFT' && (row.created_by === user.username || user.role === 'admin'))};
   }
   if (request.method !== 'PUT') throw fail('Method not allowed',405);
