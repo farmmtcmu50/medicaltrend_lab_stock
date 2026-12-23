@@ -54,7 +54,7 @@
         <button class="nav" data-tab="counts"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H5v17h14V4h-4"/><path d="M9 3h6v4H9z"/><path d="m8 13 2 2 5-5"/><path d="M8 18h8"/></svg></span>ตรวจนับสต๊อก</button>
         <div class="nav-group">
         <button class="nav" data-tab="reports"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h9l3 3V20a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/><path d="M14.5 3.5V7H18"/><path d="M8 11h8"/><path d="M8 15h8"/><path d="M8 18h5"/></svg></span>รายงาน</button>
-          <div class="nav-children"><button class="nav nav-sub admin-only" data-tab="executive">Executive Summary</button><button class="nav nav-sub" data-tab="back-orders">Back Order</button></div>
+          <div class="nav-children"><button class="nav nav-sub admin-only" data-tab="executive">Executive Summary</button><button class="nav nav-sub" data-tab="back-orders">Back Order</button><button class="nav nav-sub" data-tab="shelf-life">Shelf life</button></div>
         </div>
         <div class="nav-group">
           <button class="nav nav-parent" data-tab="pr"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h13l-1.4 7.2a2 2 0 0 1-2 1.6H9.2a2 2 0 0 1-2-1.6L5.8 4H3"/><path d="M9 20h.1"/><path d="M17 20h.1"/><path d="M10 11h6"/><path d="M13 8v6"/></svg></span>สร้างใบสั่งซื้อ</button>
@@ -251,6 +251,26 @@
         </div>
       </section>
 
+      <section id="shelf-life" class="tab">
+        <header class="page-head"><div><h2>รายงาน Shelf life</h2><p class="muted">อายุคงเหลือ ณ วันที่รับสินค้า · A ≥180 วัน · B 120–179 วัน · C &lt;120 วัน</p></div>
+        <button id="printShelfLifeBtn" type="button" disabled>พิมพ์ / Save PDF</button></header>
+        <form id="shelfLifeFilters" class="panel executive-filters">
+          <label>รับตั้งแต่<input type="date" name="from" required></label>
+          <label>ถึงวันที่<input type="date" name="to" required></label>
+          <label>Supplier<select name="supplier"><option value="">ทุก Supplier</option></select></label>
+          <label>เกรด<select name="grade"><option value="">ทุกเกรด</option><option>A</option><option>B</option><option>C</option><option value="UNKNOWN">ข้อมูลไม่ครบ</option></select></label>
+          <label>ค้นหา<input type="search" name="q" placeholder="สินค้า / Lot / PR / PO"></label>
+          <button class="primary">แสดงรายงาน</button>
+        </form>
+        <p id="shelfLifeStatus" role="status"></p>
+        <div id="shelfLifeReport" hidden>
+          <div id="shelfLifeSummary" class="summary-grid"></div>
+          <section class="panel"><h3>ค่าเฉลี่ยแยก Supplier</h3><div class="table-wrap"><table id="shelfLifeSuppliersTable"></table></div><div id="shelfLifeSuppliersTableCards" class="mobile-records"></div></section>
+          <section class="panel"><h3>ค่าเฉลี่ยแยกสินค้า</h3><div class="table-wrap"><table id="shelfLifeItemsTable"></table></div><div id="shelfLifeItemsTableCards" class="mobile-records"></div></section>
+          <section class="panel"><h3>รายละเอียดแต่ละครั้งรับ</h3><div class="table-wrap"><table id="shelfLifeReceiptsTable"></table></div><div id="shelfLifeReceiptsTableCards" class="mobile-records"></div></section>
+          <p class="muted">วันหมดอายุ − วันที่รับจริง (เวลาไทย) · ค่าเฉลี่ยต่อครั้งรับของสินค้า รวมการรับทั่วไปและ PO ที่มีข้อมูลครบ · ตัดรายการกลับรายการออก</p>
+        </div>
+      </section>
       <section id="back-orders" class="tab"><header class="page-head"><div><h2>รายงาน Back Order</h2><p class="muted">ยอดค้างรับหลัง Vendor ส่งบางส่วน อัปเดตจากยอดรับจริง</p></div><button id="printBackOrdersBtn">พิมพ์ / Save PDF</button></header><form id="backOrdersForm" class="panel executive-filters"><label>ค้นหา<input name="q" placeholder="เลข PR / PO / สินค้า / Supplier"></label><label>Supplier<select name="supplier"><option value="">ทุก Supplier</option></select></label><button class="primary">แสดงรายงาน</button></form><p id="backOrdersSummary" role="status"></p><div class="table-wrap"><table id="backOrdersTable"></table></div></section>
       <section id="reports" class="tab">
         <header class="page-head">

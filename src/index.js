@@ -1,3 +1,4 @@
+import {shelfLifeReport} from './shelf-life.js';
 import { supplierReviewApi, supplierReviewFile } from './supplier-reviews.js';
 import { issuePurchaseOrder, purchaseOrderFile, backOrders, resolvePurchaseOrder } from './procurement.js';
 import { executiveSummary } from './executive.js';
@@ -81,6 +82,7 @@ async function api(request, env) {
   }
   if(method==='PUT'&&/^\/purchase-requisitions\/[^/]+\/po$/.test(path))return json(await issuePurchaseOrder(request,env,user,readBody));
   if(method==='GET'&&/^\/purchase-requisitions\/[^/]+\/po-file$/.test(path))return purchaseOrderFile(env,user,decodeURIComponent(path.split('/')[2]));
+  if (method==='GET' && path==='/reports/shelf-life') return json(await shelfLifeReport(env,url.searchParams));
   if(method==='GET'&&path==='/reports/back-orders')return json(await backOrders(env,user,url.searchParams),200,{'cache-control':'no-store'});
   const flow = workflows(env,user);
   if (method === "GET" && path === "/operations/status") return json(await flow.status(request));

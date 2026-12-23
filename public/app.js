@@ -37,7 +37,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
 const workflowUi = {busy:false,consumeBusy:false,operations:[],cursor:null,counts:[],prLines:[],recent:[]};
-let bindExecutiveUi,refreshExecutive,supplierReviews;
+let bindExecutiveUi,refreshExecutive,supplierReviews,shelfLifeReport;
 boot();
 
 async function boot() {
@@ -46,6 +46,8 @@ async function boot() {
   bindExecutiveUi=executive.bindExecutiveUi;refreshExecutive=executive.refreshExecutive;
   const {createSupplierReviews}=await import("/supplier-reviews.js");
   supplierReviews=createSupplierReviews({state,$,$$,api,esc,formatDateOnly,formatDateTime,toast});
+  const {createShelfLifeReport}=await import("/shelf-life.js");
+  shelfLifeReport=createShelfLifeReport({$,$$,api,esc,renderTable,state,formatDateOnly});
   bindUi();
   try {
     const me = await api("/api/me");
@@ -63,6 +65,7 @@ function bindUi() {
   bindProcurementUi();
   bindExecutiveUi();
   supplierReviews.bind();
+  shelfLifeReport.bind();
   $$('[data-settings-tab]').forEach(button=>{
     button.addEventListener('click',()=>selectSettingsTab(button.dataset.settingsTab));
     button.addEventListener('keydown',event=>{
@@ -257,7 +260,7 @@ function switchTab(tab) {
   if(tab==='executive'&&state.user?.role!=='admin')tab='reports';
   $$(".nav").forEach((b) => {
     const isPrParent = b.classList.contains("nav-parent") && ['pr-list','pr-archive'].includes(tab);
-    b.classList.toggle("active", b.dataset.tab === tab || (b.dataset.tab === "suppliers" && tab === "supplier-reviews") || isPrParent || (b.dataset.tab==='reports'&&['executive','back-orders'].includes(tab)));
+    b.classList.toggle("active", b.dataset.tab === tab || (b.dataset.tab === "suppliers" && tab === "supplier-reviews") || isPrParent || (b.dataset.tab==='reports'&&['executive','back-orders','shelf-life'].includes(tab)));
   });
   $$(".tab").forEach((el) => el.classList.toggle("active", el.id === tab));
   location.hash = tab;
@@ -265,6 +268,7 @@ function switchTab(tab) {
   if (tab === 'pr-archive') refreshPrArchive().catch(error=>toast(error.message,true));
   if (tab === "back-orders") refreshBackOrders().catch(error=>toast(error.message,true));
   if (tab === "executive") refreshExecutive();
+  if (tab === "shelf-life") shelfLifeReport.refresh();
   if (tab === "items") { resizeItemsTable(); refreshItems().catch(error=>toast(error.message,true)); }
   if (tab === "machines") refreshMachineRegistry().catch(error=>toast(error.message,true));
   if (tab === "supplier-reviews") supplierReviews.refresh();
@@ -1691,6 +1695,9 @@ async function refreshAudit() {
 }
 
 const mobileRecordLayouts = {
+  shelfLifeSuppliersTable:["supplier_name","average_days","grade","samples"],
+  shelfLifeItemsTable:["item_name","average_days","grade","samples"],
+  shelfLifeReceiptsTable:["item_name","supplier_name","lot","days","grade"],
   itemsTable: ["reagent_name", "active_label", "stock_quantity", "machine"],
   prRequestsTable: ["pr_no", "status", "suppliers", "request_date"],
   prArchiveTable: ["pr_no", "suppliers", "request_date"],
