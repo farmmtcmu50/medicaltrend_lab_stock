@@ -984,6 +984,28 @@ test('current inventory report exports the filtered balance with role-safe numer
   assert.equal(sheet.includes('ราคาต้นทุน'),hasCost);
   assert.equal(sheet.includes('มูลค่าคงเหลือ'),hasCost);
  }
+ for (const label of received.data.labels.slice(1)) {
+  assert.equal((await wfPost('/api/consume',{barcode:label.code},cookie)).status,200);
+ }
+ const zero=await tenantRequest('tenant-a',path+'&status=OUT_OF_STOCK',{cookie:staff});
+ assert.equal(zero.status,200,JSON.stringify(zero.data));
+ assert.equal(zero.data.rows.length,1);
+ assert.equal(zero.data.rows[0].quantity,0);
+ assert.equal(zero.data.rows[0].unit,'TEST');
+ assert.equal(zero.data.rows[0].lot,'');
+ assert.equal(zero.data.summary.items,1);
+ assert.equal(zero.data.summary.lots,0);
+ const emptyItem=(await tenantRequest('tenant-a','/api/items',{method:'POST',cookie,body:{
+  reagent_name:'Inventory Never Received',machine:'Manual',supplier_id:supplier.supplier_id,main_unit:'PACK',has_sub_unit:0,
+ }})).data.item_id;
+ const never=await tenantRequest('tenant-a','/api/reports/inventory?q=Inventory%20Never%20Received',{cookie});
+ assert.equal(never.data.rows[0].item_id,emptyItem);
+ assert.equal(never.data.rows[0].quantity,0);
+ assert.equal(never.data.rows[0].unit,'PACK');
+ const response=await mf.dispatchFetch('https://tenant-a.example'+path+'&format=xlsx',{headers:{cookie:staff}});
+ const files=unzipSync(new Uint8Array(await response.arrayBuffer()));
+ assert.match(strFromU8(files['xl/worksheets/sheet1.xml']),/หมดสต๊อก/);
+ assert.match(strFromU8(files['xl/worksheets/sheet1.xml']),/t="n"><v>0<\/v>/);
  const none=await tenantRequest('tenant-a',path+'&status=EXPIRED',{cookie});
  assert.equal(none.data.rows.length,0);
  assert.equal((await tenantRequest('tenant-a','/api/reports/inventory?status=invalid',{cookie})).status,400);

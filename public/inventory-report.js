@@ -2,7 +2,7 @@ export function createInventoryReport({$,api,esc,renderTable,formatDateOnly,form
  let requestId=0;
  let displayedParams=null;
  const number=value=>Number(value || 0).toLocaleString('th-TH',{maximumFractionDigits:2});
- const statuses={EXPIRED:'หมดอายุ',NEAR:'ใกล้หมดอายุ',OK:'ปกติ'};
+ const statuses={OUT_OF_STOCK:'หมดสต๊อก',EXPIRED:'หมดอายุ',NEAR:'ใกล้หมดอายุ',OK:'ปกติ'};
 
  function bind() {
   $('#inventoryReportFilters').addEventListener('submit',event=>{event.preventDefault();refresh();});
