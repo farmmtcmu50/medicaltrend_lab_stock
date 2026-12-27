@@ -943,3 +943,48 @@ test('annual Shelf life uses original receipt evidence, Thai dates and original 
  const previous=await tenantRequest('tenant-a','/api/supplier-reviews?year=2025&supplier_id='+vendor,{cookie});
  assert.equal(previous.data.shelf_life.summary.samples,0);
 });
+
+test('current inventory report exports the filtered balance with role-safe numeric XLSX columns',async()=>{
+ const cookie=await wfAuth();
+ const supplier=await aDb.prepare('SELECT supplier_id,name FROM suppliers WHERE is_active=1 AND is_placeholder=0 LIMIT 1').first();
+ const item=(await tenantRequest('tenant-a','/api/items',{method:'POST',cookie,body:{
+  reagent_name:'Inventory Report Test',machine:'Manual',supplier_id:supplier.supplier_id,
+  main_unit:'BOX',sub_unit:'TEST',has_sub_unit:1,sub_per_main:10,main_unit_price:100,
+ }})).data.item_id;
+ const received=await wfPost('/api/receive',{item_id:item,quantity:4,unit_mode:'sub',lot:'REPORT-LOT',expiry_date:'2030-12-31'},cookie);
+ assert.equal(received.status,200);
+ await wfPost('/api/consume',{barcode:received.data.labels[0].code},cookie);
+ const path='/api/reports/inventory?q=Inventory%20Report%20Test&supplier='+supplier.supplier_id;
+ const admin=await tenantRequest('tenant-a',path,{cookie});
+ assert.equal(admin.status,200,JSON.stringify(admin.data));
+ assert.equal(admin.data.rows.length,1);
+ assert.equal(admin.data.rows[0].quantity,3);
+ assert.equal(admin.data.rows[0].unit,'TEST');
+ assert.equal(admin.data.summary.stock_value,30);
+ assert.deepEqual(admin.data.summary.quantities,[{unit:'TEST',quantity:3}]);
+ const login=await mf.dispatchFetch('https://tenant-a.example/api/login',{
+  method:'POST',headers:{origin:'https://tenant-a.example','content-type':'application/json','cf-connecting-ip':'192.0.2.201'},
+  body:JSON.stringify({username:'wf-staff',password}),
+ });
+ assert.equal(login.status,200);
+ const staff=login.headers.get('set-cookie').split(';')[0];
+ const safe=await tenantRequest('tenant-a',path,{cookie:staff});
+ assert.equal(safe.data.rows[0].quantity,3);
+ assert.ok(!('unit_price' in safe.data.rows[0]) && !('stock_value' in safe.data.rows[0]));
+ assert.ok(!('stock_value' in safe.data.summary));
+ const {unzipSync,strFromU8}=await import('fflate');
+ for(const [as,hasCost] of [[cookie,true],[staff,false]]) {
+  const response=await mf.dispatchFetch('https://tenant-a.example'+path+'&format=xlsx',{headers:{cookie:as}});
+  assert.equal(response.status,200);
+  assert.match(response.headers.get('content-type'),/spreadsheetml/);
+  const files=unzipSync(new Uint8Array(await response.arrayBuffer()));
+  const sheet=strFromU8(files['xl/worksheets/sheet1.xml']);
+  assert.match(sheet,/REPORT-LOT/);
+  assert.match(sheet,/t="n"><v>3<\/v>/);
+  assert.equal(sheet.includes('ราคาต้นทุน'),hasCost);
+  assert.equal(sheet.includes('มูลค่าคงเหลือ'),hasCost);
+ }
+ const none=await tenantRequest('tenant-a',path+'&status=EXPIRED',{cookie});
+ assert.equal(none.data.rows.length,0);
+ assert.equal((await tenantRequest('tenant-a','/api/reports/inventory?status=invalid',{cookie})).status,400);
+});
