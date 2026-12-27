@@ -44,8 +44,8 @@
         <button class="nav" data-tab="items"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6"/><path d="M10 3v5.2l-4.4 8A3.2 3.2 0 0 0 8.4 21h7.2a3.2 3.2 0 0 0 2.8-4.8L14 8.2V3"/><path d="M8 15h8"/><path d="M9.5 18h5"/></svg></span>รายการสินค้า</button>
         <button class="nav" data-tab="machines"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h16v18H4zM7 7h10v5H7zM7 16h2m4 0h4"/></svg></span>ทะเบียนเครื่อง</button>
         <div class="nav-group">
-        <button class="nav" data-tab="suppliers"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21V7l9-4v18M12 9h9v12M1 21h22M6 9h3M6 13h3M6 17h3M16 13h2M16 17h2"/></svg></span>ทะเบียน Supplier</button>
-          <div class="nav-children"><button class="nav nav-sub" data-tab="supplier-reviews">ประเมินผู้ขายประจำปี</button></div>
+        <button class="nav" data-nav-toggle="suppliers" type="button" aria-expanded="false" aria-controls="nav-suppliers-children"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21V7l9-4v18M12 9h9v12M1 21h22M6 9h3M6 13h3M6 17h3M16 13h2M16 17h2"/></svg></span>ทะเบียน Supplier</button>
+          <div class="nav-children" id="nav-suppliers-children" hidden><button class="nav nav-sub" data-tab="suppliers">รายการ Supplier</button><button class="nav nav-sub" data-tab="supplier-reviews">ประเมินผู้ขายประจำปี</button></div>
         </div>
         <button class="nav" data-tab="receive"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5z"/><path d="M12 12v8.5"/><path d="m4.5 8 7.5 4 7.5-4"/><path d="M12 3v5.5"/><path d="m9.5 6 2.5 2.5L14.5 6"/></svg></span>รับเข้าคลัง</button>
         <button class="nav" data-tab="reprint"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7V4h10v3"/><path d="M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><path d="M7 14h10v7H7z"/><path d="M9 17h6"/></svg></span>พิมพ์ QR ซ้ำ</button>
@@ -53,12 +53,12 @@
         <button class="nav" data-tab="operations"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.6 7"/><path d="M3 4v7h7"/><path d="M12 7v5l3 2"/></svg></span>ประวัติ / กลับรายการ</button>
         <button class="nav" data-tab="counts"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H5v17h14V4h-4"/><path d="M9 3h6v4H9z"/><path d="m8 13 2 2 5-5"/><path d="M8 18h8"/></svg></span>ตรวจนับสต๊อก</button>
         <div class="nav-group">
-        <button class="nav" data-tab="reports"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h9l3 3V20a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/><path d="M14.5 3.5V7H18"/><path d="M8 11h8"/><path d="M8 15h8"/><path d="M8 18h5"/></svg></span>รายงาน</button>
-          <div class="nav-children"><button class="nav nav-sub admin-only" data-tab="executive">Executive Summary</button><button class="nav nav-sub" data-tab="back-orders">Back Order</button><button class="nav nav-sub" data-tab="shelf-life">Shelf life</button><button class="nav nav-sub" data-tab="inventory-report">สินค้าคงเหลือ</button></div>
+        <button class="nav" data-nav-toggle="reports" type="button" aria-expanded="false" aria-controls="nav-reports-children"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h9l3 3V20a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/><path d="M14.5 3.5V7H18"/><path d="M8 11h8"/><path d="M8 15h8"/><path d="M8 18h5"/></svg></span>รายงาน</button>
+          <div class="nav-children" id="nav-reports-children" hidden><button class="nav nav-sub" data-tab="reports">รายงานการเคลื่อนไหว</button><button class="nav nav-sub admin-only" data-tab="executive">Executive Summary</button><button class="nav nav-sub" data-tab="back-orders">Back Order</button><button class="nav nav-sub" data-tab="shelf-life">Shelf life</button><button class="nav nav-sub" data-tab="inventory-report">สินค้าคงเหลือ</button></div>
         </div>
         <div class="nav-group">
-          <button class="nav nav-parent" data-tab="pr"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h13l-1.4 7.2a2 2 0 0 1-2 1.6H9.2a2 2 0 0 1-2-1.6L5.8 4H3"/><path d="M9 20h.1"/><path d="M17 20h.1"/><path d="M10 11h6"/><path d="M13 8v6"/></svg></span>สร้างใบสั่งซื้อ</button>
-          <div class="nav-children" aria-label="เมนูย่อยสร้างใบสั่งซื้อ">
+          <button class="nav nav-parent" data-nav-toggle="pr" type="button" aria-expanded="false" aria-controls="nav-pr-children"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h13l-1.4 7.2a2 2 0 0 1-2 1.6H9.2a2 2 0 0 1-2-1.6L5.8 4H3"/><path d="M9 20h.1"/><path d="M17 20h.1"/><path d="M10 11h6"/><path d="M13 8v6"/></svg></span>สร้างใบสั่งซื้อ</button>
+          <div class="nav-children" aria-label="เมนูย่อยสร้างใบสั่งซื้อ" id="nav-pr-children" hidden>
             <button class="nav nav-sub" data-tab="pr">สร้างใบ PR</button>
             <button class="nav nav-sub" data-tab="pr-list">ใบ PR ในระบบ</button><button class="nav nav-sub" data-tab="pr-archive">Archive PR</button>
           </div>

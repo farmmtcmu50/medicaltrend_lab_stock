@@ -111,7 +111,12 @@ function bindUi() {
     mobileMenu.setAttribute("aria-expanded", "false");
     mobileMenu.focus();
   });
-  $$(".nav").forEach((btn) => btn.addEventListener("click", () => {
+  $$("[data-nav-toggle]").forEach(button=>button.addEventListener("click",()=>{
+    const open=button.getAttribute("aria-expanded")!=="true";
+    button.setAttribute("aria-expanded",String(open));
+    document.getElementById(button.getAttribute("aria-controls")).hidden=!open;
+  }));
+  $$(".nav[data-tab]").forEach((btn) => btn.addEventListener("click", () => {
     switchTab(btn.dataset.tab);
     if (mobileMenu.offsetWidth > 0) {
       mobileMenu.setAttribute("aria-expanded", "false");
@@ -265,6 +270,16 @@ function switchTab(tab) {
   $$(".nav").forEach((b) => {
     const isPrParent = b.classList.contains("nav-parent") && ['pr-list','pr-archive'].includes(tab);
     b.classList.toggle("active", b.dataset.tab === tab || (b.dataset.tab === "suppliers" && tab === "supplier-reviews") || isPrParent || (b.dataset.tab==='reports'&&['executive','back-orders','shelf-life','inventory-report'].includes(tab)));
+  });
+  $$(".nav-group").forEach(group=>{
+    const toggle=$("[data-nav-toggle]",group);
+    if(!toggle)return;
+    const active=$$("[data-tab]",group).some(button=>button.dataset.tab===tab);
+    toggle.classList.toggle("active",active);
+    if(active){
+      toggle.setAttribute("aria-expanded","true");
+      document.getElementById(toggle.getAttribute("aria-controls")).hidden=false;
+    }
   });
   $$(".tab").forEach((el) => el.classList.toggle("active", el.id === tab));
   location.hash = tab;

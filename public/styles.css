@@ -1107,3 +1107,12 @@ th[data-key="select"] { width:44px; min-width:44px; }
   gap: 8px;
   white-space: nowrap;
 }
+
+.nav[data-nav-toggle]::after {
+  content: "›";
+  margin-left: auto;
+  font-size: 20px;
+  line-height: 1;
+  transition: transform .16s ease;
+}
+.nav[data-nav-toggle][aria-expanded="true"]::after { transform: rotate(90deg); }
