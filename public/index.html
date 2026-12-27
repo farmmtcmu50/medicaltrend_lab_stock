@@ -223,17 +223,19 @@
       </section>
       <section id="consume" class="tab">
         <header class="page-head">
-          <div><h2>ตัด Stock</h2><p class="muted">สแกน QR หรือเลือกจากรายการที่ยังอยู่ในคลัง พร้อมตรวจ FEFO</p></div>
+          <div><h2>ตัด Stock</h2><p class="muted">สแกน QR หรือเลือกสินค้าจากคลัง · FEFO</p></div>
           <div class="toolbar"><input id="stockSearch" placeholder="ค้นหา QR / ชื่อ / Lot"><button id="stockSearchBtn">ค้นหา</button></div>
         </header>
         <form id="consumeForm" class="panel grid-form form-panel">
-          <label class="span-2">QR code<input name="barcode" autocomplete="off" placeholder="สแกน QR เพื่อตัด Stock อัตโนมัติ" required></label>
-          <label>ประเภท<select name="kind"><option value="CONSUME">นำไปใช้งาน</option><option value="DISPOSE">ตัดทิ้ง / หมดอายุ / เสียหาย</option></select></label>
-          <label>เหตุผล / หมายเหตุ<input name="reason" maxlength="500" placeholder="ต้องระบุเมื่อตัดทิ้ง"></label>
-          <label class="span-2 unit-toggle"><span><input id="autoScanEnabled" type="checkbox" checked> ตัดอัตโนมัติหลังสแกน (ปิดเพื่อกดยืนยันเอง)</span></label>
-          <button class="primary span-2">ตัด Stock จาก QR</button>
+          <label class="consume-qr">QR code<input name="barcode" autocomplete="off" placeholder="สแกน QR code" required></label>
+          <label class="consume-kind">ประเภท<select name="kind"><option value="CONSUME">นำไปใช้งาน</option><option value="DISPOSE">ตัดทิ้ง / หมดอายุ / เสียหาย</option></select></label>
+          <label class="consume-reason">เหตุผล / หมายเหตุ<input name="reason" maxlength="500" placeholder="ต้องระบุเมื่อตัดทิ้ง"></label>
+          <button class="primary consume-submit">ตัด Stock จาก QR</button>
+          <div class="consume-feedback-row">
+            <label class="unit-toggle"><span><input id="autoScanEnabled" type="checkbox" checked> ตัดอัตโนมัติหลังสแกน (ปิดเพื่อยืนยันเอง)</span></label>
+            <div id="scanFeedback" aria-live="polite">พร้อมสแกน · ตรวจสินค้า Lot และหน่วยก่อนนำออก</div>
+          </div>
         </form>
-        <div id="scanFeedback" class="panel" aria-live="polite">พร้อมสแกน — ตรวจสินค้า Lot และหน่วยก่อนนำออก</div>
         <div id="recentScans" class="panel" aria-live="polite"></div>
         <div class="table-wrap">
           <table id="stockTable" class="data-table sortable"></table>
