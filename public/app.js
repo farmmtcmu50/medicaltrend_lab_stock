@@ -64,6 +64,7 @@ async function boot() {
 }
 
 function bindUi() {
+  bindTableLayout();
   bindProcurementUi();
   bindExecutiveUi();
   supplierReviews.bind();
@@ -1336,11 +1337,57 @@ function closeItemDialog() {
   $("#itemDialog").close();
 }
 
+let tableLayoutFrame=0;
 function resizeItemsTable() {
-  const items = $("#items");
-  if (items?.classList.contains("active")) items.style.setProperty("--items-top", `${items.getBoundingClientRect().top}px`);
+ scheduleTableLayout();
 }
-window.addEventListener("resize", resizeItemsTable);
+function scheduleTableLayout() {
+ if(tableLayoutFrame)return;
+ tableLayoutFrame=requestAnimationFrame(()=>{
+  tableLayoutFrame=0;
+  const section=$(".content > .tab.active");
+  if(!section)return;
+  const bottomPadding=parseFloat(getComputedStyle($(".content")).paddingBottom) || 12;
+  const plans=$$(".table-wrap",section).filter(wrap=>
+   !wrap.closest("dialog") && wrap.getClientRects().length
+  ).map(wrap=>{
+   let footer=0;
+   let ancestor=wrap;
+   // Leave room for pagination and action panels following the table.
+   while(ancestor && ancestor!==section) {
+    for(let next=ancestor.nextElementSibling;next;next=next.nextElementSibling) {
+     if(!next.getClientRects().length)continue;
+     const style=getComputedStyle(next);
+     footer+=next.getBoundingClientRect().height+
+      (parseFloat(style.marginTop)||0)+(parseFloat(style.marginBottom)||0);
+    }
+    const style=getComputedStyle(ancestor.parentElement);
+    footer+=(parseFloat(style.paddingBottom)||0);
+    ancestor=ancestor.parentElement;
+   }
+   const top=wrap.getBoundingClientRect().top+window.scrollY;
+   const height=Math.max(200,window.innerHeight-top-footer-bottomPadding-2);
+   return {wrap,height:Math.floor(height)};
+  });
+  for(const {wrap,height} of plans) {
+   if(!wrap.classList.contains("viewport-table"))wrap.classList.add("viewport-table");
+   const value=height+"px";
+   if(wrap.style.getPropertyValue("--table-available-height")!==value)
+    wrap.style.setProperty("--table-available-height",value);
+  }
+ });
+}
+function bindTableLayout() {
+ window.addEventListener("resize",scheduleTableLayout);
+ window.visualViewport?.addEventListener("resize",scheduleTableLayout);
+ document.addEventListener("toggle",scheduleTableLayout,true);
+ const content=$(".content");
+ new MutationObserver(scheduleTableLayout).observe(content,{
+  childList:true,subtree:true,attributes:true,attributeFilter:["class","hidden","open"],
+ });
+ document.fonts?.ready.then(scheduleTableLayout);
+ scheduleTableLayout();
+}
 
 function syncItemUnits() {
   const form = $("#itemForm");

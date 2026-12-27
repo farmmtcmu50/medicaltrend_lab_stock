@@ -663,9 +663,7 @@ dialog::backdrop { background: rgba(15, 23, 42, .42); }
   .dialog-head { display: grid; }
 }
 
-/* Item list uses the available viewport instead of a fixed 58vh panel. */
-#items.active { display: flex; flex-direction: column; height: max(360px, calc(100dvh - var(--items-top, 160px) - 22px)); }
-#items > .table-wrap { flex: 1; max-height: none; min-height: 0; border-radius: 0; box-shadow: none; }
+
 [data-sub-unit-field][hidden] { display: none !important; }
 .unit-toggle input { width: auto; min-height: auto; }
 .unit-toggle small { color: var(--muted); }
@@ -979,8 +977,7 @@ th[data-key="select"] { width:44px; min-width:44px; }
   .sidebar-copy { margin: 10px 4px 2px; }
   .sidebar #logoutBtn { margin-top: 10px; }
   .workbar { display: none; }
-  #items.active { display: block; height: auto; }
-  #items > .table-wrap { max-height: 65dvh; border-radius: 8px; }
+
   th[data-key="actions"], th[data-key="action"], th[data-key="dispose_action"],
   #prReceivingTable th:last-child { right: auto; z-index: 1; }
   td[data-key="actions"], td[data-key="action"], td[data-key="dispose_action"],
@@ -1116,3 +1113,9 @@ th[data-key="select"] { width:44px; min-width:44px; }
   transition: transform .16s ease;
 }
 .nav[data-nav-toggle][aria-expanded="true"]::after { transform: rotate(90deg); }
+
+/* Fit list tables into the remaining screen space after filters and footer actions. */
+.tab .table-wrap.viewport-table,
+#items > .table-wrap.viewport-table {
+  max-height: var(--table-available-height, 58dvh);
+}
