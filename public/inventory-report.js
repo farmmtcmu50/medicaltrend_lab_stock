@@ -28,7 +28,6 @@ export function createInventoryReport({$,api,esc,renderTable,formatDateOnly,form
   $('#inventoryReportStatus').textContent='กำลังโหลดสินค้าคงเหลือ…';
   $('#inventoryReportTable').replaceChildren();
   $('#inventoryReportTableCards').replaceChildren();
-  $('#inventoryReportSummary').textContent='';
   try {
    const result=await api('/api/reports/inventory?'+params);
    if(request!==requestId)return;
@@ -44,8 +43,6 @@ export function createInventoryReport({$,api,esc,renderTable,formatDateOnly,form
     quantity:number,expiry_date:value=>value?esc(formatDateOnly(value)):'—',
     status:value=>esc(statuses[value]),unit_price:number,stock_value:number,
    });
-   const quantities=result.summary.quantities.map(row=>number(row.quantity)+' '+row.unit).join(' · ');
-   $('#inventoryReportSummary').textContent=`${result.summary.items} สินค้า · ${result.summary.lots} รายการ Lot/Supplier · ${quantities || 'ไม่มียอดคงเหลือ'}${result.can_view_prices?' · มูลค่าประมาณ '+number(result.summary.stock_value)+' บาท':''}`;
    $('#inventoryReportStatus').textContent=`ข้อมูล ณ ${formatDateTime(result.as_of)}`;
    $('#downloadInventoryReport').disabled=result.rows.length===0;
   } catch(error) {
