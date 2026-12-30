@@ -622,6 +622,9 @@ async function openReceiveDialog(itemId) {
   const item = state.items.find((row) => row.item_id === itemId);
   if (!item) return toast("ไม่พบรายการสินค้า", true);
   const form = $("#receiveForm");
+  const capability=await api('/api/me');
+  const inspectionFields=$('#receiptInspectionFields');
+  inspectionFields.hidden=inspectionFields.disabled=!capability.features?.iso_receipt_capture;
   form.reset();
   form.item_id.value = item.item_id;
   form.quantity.value = 1;
@@ -2035,10 +2038,10 @@ async function refreshOperations(append=false){
  $('#moreOperationsBtn').hidden=!res.next_cursor;
  renderTable($('#operationsTable'),[['created_at','เวลา'],['kind','ประเภท'],['reagent_name','สินค้า'],['lot','Lot'],['quantity','จำนวน'],['unit','หน่วย'],['shelf_life_days','Shelf life (วัน)'],['shelf_life_grade','เกรด'],['username','ผู้ทำรายการ'],...(canViewPrices()?[['reason','เหตุผล']]:[]),['operation_id','รหัสรายการ'],['action','การดำเนินการ']],workflowUi.operations,{
   kind:workflowTypeLabel,
-  action:(_,row)=>`<button data-detail-operation="${esc(row.operation_id)}">ดู QR</button>`+(row.reversed_by?'กลับรายการแล้ว':state.user.role==='admin'&&['RECEIVE','CONSUME','DISPOSE','ADJUSTMENT'].includes(row.kind)?`<button data-reverse-operation="${esc(row.operation_id)}">กลับรายการ</button>`:''),
+  action:(_,row)=>`<button data-detail-operation="${esc(row.operation_id)}">${row.kind==='RECEIVE'?'การจัดส่ง / QR':'ดู QR'}</button>`+(row.reversed_by?'กลับรายการแล้ว':state.user.role==='admin'&&['RECEIVE','CONSUME','DISPOSE','ADJUSTMENT'].includes(row.kind)?`<button data-reverse-operation="${esc(row.operation_id)}">กลับรายการ</button>`:''),
  });
  $$('[data-detail-operation]').forEach(button=>button.addEventListener('click',async()=>{
-  try { const result=await api(`/api/operations/${encodeURIComponent(button.dataset.detailOperation)}/units`);$('#operationDetailsRows').innerHTML='';renderTable($('#operationDetailsRows').appendChild(document.createElement('table')),[['barcode','QR'],['after_status','สถานะหลังทำรายการ'],['current_status','สถานะปัจจุบัน']],result.rows);$('#operationDetailsDialog').showModal(); }catch(error){toast(error.message,true);}
+  try { const result=await api(`/api/operations/${encodeURIComponent(button.dataset.detailOperation)}/units`);$('#operationDetailsRows').innerHTML='';if(result.shipment){const shipment=result.shipment,inspection=shipment.inspection,condition={NOT_RECORDED:'ยังไม่ได้บันทึก',INTACT:'สมบูรณ์',DAMAGED:'ชำรุด',OTHER:'อื่น ๆ'};const summary=document.createElement('p');summary.textContent=`การจัดส่ง ${shipment.shipment_id} · Lot ${shipment.lot} · ${shipment.quantity_sub} ${shipment.unit} · ${result.reversed?'กลับรายการแล้ว · ':''}ยังไม่ประเมินคุณภาพ / ยังไม่ใช่ผลปล่อยใช้ · ใบส่งของ: ${inspection.delivery_reference||'ไม่ระบุ'} · บรรจุภัณฑ์: ${condition[inspection.packaging_condition]||inspection.packaging_condition} · อุณหภูมิ: ${inspection.transport_temperature_c===null?'ไม่ได้วัด':inspection.transport_temperature_c+' °C'}`+(inspection.observation?' · ข้อสังเกต: '+inspection.observation:'');$('#operationDetailsRows').appendChild(summary);}renderTable($('#operationDetailsRows').appendChild(document.createElement('table')),[['barcode','QR'],['after_status','สถานะหลังทำรายการ'],['current_status','สถานะปัจจุบัน']],result.rows);$('#operationDetailsDialog').showModal(); }catch(error){toast(error.message,true);}
  }));
  $$('[data-reverse-operation]').forEach(button=>button.addEventListener('click',async()=>{
   const why=prompt('ระบุเหตุผลการกลับรายการ (อย่างน้อย 3 ตัวอักษร)');if(!why)return;

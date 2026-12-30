@@ -104,7 +104,7 @@ async function api(request, env) {
   if (method === "GET" && path === "/stock-counts/lots") return json(await flow.lots(url.searchParams.get('item_id')||''));
   if (method === "POST" && path === "/stock-counts") return json(await flow.createCount(await readBody(request)));
   if (method === "POST" && /^\/stock-counts\/[^/]+\/approve$/.test(path)) return json(await flow.approveCount(await readBody(request),path.split('/')[2]));
-  if (method === "GET" && path === "/me") return json({ ok: true, user: publicUser(user), auth: env.ACCESS_EMAIL ? "access" : "password" });
+  if (method === "GET" && path === "/me") return json({ ok: true, user: publicUser(user), features: {iso_receipt_capture:env.ISO_RECEIPT_CAPTURE==='1'}, auth: env.ACCESS_EMAIL ? "access" : "password" });
   if (env.TENANT_ID && method === "PUT" && path === "/me/password") return changeOwnPassword(request, env, user);
   if(method==='PUT'&&path==='/dashboard/purchase-total'){
     if(user.role!=='admin')throw httpError('ต้องใช้สิทธิ์ผู้ดูแล',403);

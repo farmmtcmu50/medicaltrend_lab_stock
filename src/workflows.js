@@ -1,3 +1,4 @@
+import {receiptInspection,publicShipment} from './receipt-inspection.js';
 import {receiptShelfLife} from './shelf-life.js';
 import { receiptStageSql } from './procurement.js';
 // Stock changes, their exact QR membership, audit and replay response commit together.
@@ -14,7 +15,7 @@ export function stockWorkflow(env,user,helpers){
  const db=env.DB, query=(sql,...args)=>db.prepare(sql).bind(...args);
  const publicResult=result=>{
   if(user.role==='admin'||!result.labels)return result;
-  return {...result,labels:result.labels.map(label=>{const item={...label.item};delete item.unit_price;delete item.main_unit_price;return {...label,item};})};
+  return {...result,...(result.shipment?{shipment:publicShipment(result.shipment,false)}:{}),labels:result.labels.map(label=>{const item={...label.item};delete item.unit_price;delete item.main_unit_price;return {...label,item};})};
  };
  const admin=()=>{if(user.role!=='admin')throw fail('เฉพาะผู้ดูแลระบบ',403);};
  const guard=(id,condition,...args)=>query(`INSERT INTO workflow_guards(operation_id,ok) VALUES (?,CASE WHEN (${condition}) THEN 1 ELSE 0 END)`,id,...args);
@@ -36,7 +37,7 @@ export function stockWorkflow(env,user,helpers){
    if(/CHECK|UNIQUE|FOREIGN KEY/.test(error.message))throw fail('ข้อมูลสต๊อกหรือเอกสารเปลี่ยนระหว่างทำรายการ กรุณารีเฟรชและตรวจยอดก่อนลองใหม่',409);
    throw error;
   }
-  return response;
+  return publicResult(response);
  }
  function movement(id,kind,item,lot,qty,note,barcodes){return query(`INSERT INTO movements(movement_id,timestamp,type,barcode,item_id,reagent_name,lot,quantity_sub,operator_note,operator_username,unit) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,id,timestamp(),kind,barcodes.join(','),item.item_id,item.reagent_name,lot,qty,note,user.username,item.sub_unit||item.main_unit||'');}
  function remember(id,row,status){return query('INSERT INTO stock_operation_units(operation_id,barcode,before_json,after_status) VALUES (?,?,?,?)',id,row.barcode,row.before===null?null:JSON.stringify(row),status);}
@@ -70,7 +71,7 @@ export function stockWorkflow(env,user,helpers){
    });
    return {ok:true,rows:user.role==='admin'?history:history.map(({reason,...row})=>row),next_cursor:rows.results.length===100?rows.results.at(-1).created_at+'|'+rows.results.at(-1).operation_id:null};
   },
-  async details(id){return {ok:true,rows:(await query('SELECT u.barcode,u.after_status,s.status AS current_status FROM stock_operation_units u LEFT JOIN stock_units s ON s.barcode=u.barcode WHERE u.operation_id=? ORDER BY u.barcode LIMIT 2000',id).all()).results};},
+  async details(id){const operation=await query('SELECT kind,response_json,reversed_by FROM stock_operations WHERE operation_id=?',id).first();if(!operation)throw fail('ไม่พบรายการ',404);return {ok:true,shipment:publicShipment(JSON.parse(operation.response_json).shipment,user.role==='admin'),reversed:!!operation.reversed_by,rows:(await query('SELECT u.barcode,u.after_status,s.status AS current_status FROM stock_operation_units u LEFT JOIN stock_units s ON s.barcode=u.barcode WHERE u.operation_id=? ORDER BY u.barcode LIMIT 2000',id).all()).results};},
   async disposeExpired(body){
    const op=await begin(body,'DISPOSE');if(op.replay)return op.replay;
    const itemId=String(body.item_id||''),lot=String(body.lot||''),expiry=date(body.expiry_date),qty=integer(body.quantity,'จำนวนตัดทิ้ง'),why='หมดอายุ: '+reason(body.reason);
@@ -118,6 +119,7 @@ export function stockWorkflow(env,user,helpers){
   },
   async receive(body){
    const op=await begin(body,'RECEIVE');if(op.replay)return op.replay;
+   const inspection=receiptInspection(body,env.ISO_RECEIPT_CAPTURE==='1');
    const item=await activeItem(body.item_id), qty=integer(body.quantity,'จำนวน'), lot=String(body.lot||'').trim(),expiry=date(body.expiry_date);
    if(!lot||lot.length>100)throw fail('กรุณาระบุ Lot ไม่เกิน 100 ตัวอักษร');
    if(!item.supplier_id||item.supplier_id==='SUP-UNASSIGNED')throw fail('กรุณาระบุ Supplier ในรายการสินค้าก่อนรับเข้าคลัง');
@@ -164,7 +166,8 @@ export function stockWorkflow(env,user,helpers){
    }else printed.push(...labels(rows,item));
    rows.forEach(row=>batch.push(insertUnit(row),remember(op.id,row,'IN_STOCK')));
    batch.push(movement(op.id,'RECEIVE',item,lot,total,note,printed.map(l=>l.code)));
-   return commit(op,body,batch,{labels:printed,total_sub:total,unit:item.sub_unit,item_name:item.reagent_name},{itemId:item.item_id,prLine:body.pr_line_id||null,prQty,manualConfirmed:!body.pr_line_id&&body.confirm_manual_receipt===true});
+   const shipment=inspection?{shipment_id:op.id,item_id:item.item_id,item_name:item.reagent_name,supplier_id:item.supplier_id,lot,expiry_date:expiry,quantity_sub:total,unit:item.sub_unit||item.main_unit,recorded_at:timestamp(),recorded_by:user.username,inspection}:null;
+   return commit(op,body,batch,{labels:printed,total_sub:total,unit:item.sub_unit,item_name:item.reagent_name,...(shipment?{shipment}: {})},{itemId:item.item_id,prLine:body.pr_line_id||null,prQty,manualConfirmed:!body.pr_line_id&&body.confirm_manual_receipt===true,...(shipment?{shipment_id:op.id}:{})});
   },
   async consume(body){
    const kind=body.kind==='DISPOSE'?'DISPOSE':'CONSUME',op=await begin(body,kind);if(op.replay)return op.replay;

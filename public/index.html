@@ -545,6 +545,14 @@
       <label>Lot<input name="lot" list="lotOptions" autocomplete="off" required><small id="lotHint" class="field-note">เลือก Lot เดิมหรือพิมพ์ Lot ใหม่ได้</small><datalist id="lotOptions"></datalist></label>
       <label>วันหมดอายุ<input name="expiry_date" type="date" min="1900-01-01" max="2199-12-31" required></label>
       <label>Note<input name="note"></label>
+      <fieldset id="receiptInspectionFields" class="span-2 grid-form" hidden disabled>
+        <legend>ข้อมูลการจัดส่ง / ตรวจรับ (ระบบทดสอบ)</legend>
+        <p class="span-2 muted">บันทึกข้อสังเกตเท่านั้น ยังไม่ใช่ผลยอมรับหรืออนุมัติปล่อยใช้ สินค้า Lot เดิมที่รับคนละครั้งจะแยกรหัสการจัดส่ง</p>
+        <label>เลขอ้างอิงใบส่งของ<input name="delivery_reference" maxlength="200"></label>
+        <label>สภาพบรรจุภัณฑ์<select name="packaging_condition"><option value="NOT_RECORDED">ยังไม่ได้บันทึก</option><option value="INTACT">สมบูรณ์</option><option value="DAMAGED">ชำรุด</option><option value="OTHER">อื่น ๆ</option></select></label>
+        <label>อุณหภูมิที่ตรวจรับ (°C)<input name="transport_temperature_c" type="number" step="any"><small>เว้นว่างเมื่อไม่ได้วัด ไม่ใช้ 0 แทนข้อมูลที่ขาด</small></label>
+        <label>ข้อสังเกตการตรวจรับ<textarea name="receipt_observation" maxlength="1000"></textarea></label>
+      </fieldset>
       <button class="primary span-2">รับเข้า + เลือกพิมพ์ QR</button>
     </form>
   </dialog>

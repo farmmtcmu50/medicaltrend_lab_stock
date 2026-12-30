@@ -1,6 +1,8 @@
 # Stock–ISO implementation report
 
-Version: 0.1 · Assessment date: 2026-12-30 UTC
+Version: 0.2 · Updated: 2026-12-30 UTC
+
+The v0.1 source assessment and baseline are preserved in [ASSESSMENT_v0.1.md](docs/stock-iso/ASSESSMENT_v0.1.md). The initial matrix below describes the original baseline; the update section records the implemented delta.
 
 Source build assessed: `ac1c41156f47137e6c07671e7ef6bd15ed637f47`.
 Branch: `feature/stock-iso-assessment`. This report's revision is identified by its Git commit.
@@ -92,3 +94,62 @@ Open decisions: approved QP/SOP/FM revisions and ISO Agent gap report; technical
 ## Revision history
 
 - 0.1 (2026-12-30): source assessment and 102-test local baseline; no runtime/schema/deployment change. Preserve subsequent evidence as versioned revisions in Git.
+
+
+## v0.2 — Shipment observation foundation
+
+Status: implemented, locally validated and deployed to **Test Hospital only**. Production unchanged. Build revision: this report's Git commit; source parent `2440ac2`. No schema migration or stock backfill. No real operational records copied into tests or this report.
+
+### Documents inspected
+
+Owner provided a private local ISO folder. Read text from QP/QP-LAB-10 and QP/QP-LAB-02 DOCX and FM/FM-LAB-10-01 and FM/FM-LAB-10-02. QP headers identify revision 00, effective 1 December 2569 (2026); FM-LAB-10-01 footer identifies the same. Approval signatures in extracted text are placeholders, so approved/master-control status is **not independently confirmed**. No official document was edited or uploaded to GitHub. No ISO Agent gap report found in the supplied folder inventory.
+
+QP-LAB-10 distinguishes administrative and lab-head duties and describes shipment observations; FM-LAB-10-01 explicitly distinguishes new shipment/same Lot. Discrepancy for follow-up: QP 5.4.4 says failed acceptance must not be received, while the owner proposal includes quarantine/on-hand disposition. The observation feature introduces no acceptance decision or automatic clinical authority. Confirm desired handling before implementing quality gates.
+
+### Implemented delta / traceability
+
+| ID | Status after this change | Evidence and limitation |
+|---|---|---|
+| STK-001 | Partial, foundation implemented | Enabled receipts now have immutable shipment snapshots identified by their receipt operation ID, linked to exact QR membership. Same Lot received twice has two shipment IDs. No legacy shipment inference or standalone acceptance entity. |
+| STK-004 | Partial, observations implemented | `src/receipt-inspection.js`, `src/workflows.js`, `public/index.html`, `public/app.js`: delivery reference, packaging observation, nullable measured temperature and free-text observation. No thresholds, acceptance conclusion or manufacturer/IFU fields. |
+| STK-012 | Existing privacy preserved | Staff sees operational shipment facts; free-text observations are admin-only through API projection, including initial response, retry/status and details. No new technical authority granted. |
+| STK-013 | Partial | Shipment snapshot persists in original response_json with receipt journal and audit atomically. Observation cannot be silently edited through any new endpoint. Reversal preserves snapshot and shows reversed status in details. |
+| STK-014 | Partial, compatibility verified | Existing version-5 backup includes stock_operations response_json and stock_operation_units. Actual synthetic export/restore retains shipment identity without new tables/version. |
+
+NOT_ASSESSED is an observation marker, **not an enforceable quarantine state**. Current inventory/use behavior is preserved in this staging increment. STK-002/003/005/006/009 remain pending; this is not a completed quality-control/release implementation.
+
+### Data contract and feature flag
+
+- `ISO_RECEIPT_CAPTURE='1'` enables structured receipt capture. Default absent/other values disable it. Only private Test Hospital config enables it; production config untouched.
+- GET `/api/me` exposes `features.iso_receipt_capture` for authenticated users. Disabled form controls are hidden and not serialized. API rejects supplied nonblank structured fields when disabled.
+- POST `/api/receive`: optional delivery_reference (max 200), packaging_condition (NOT_RECORDED/INTACT/DAMAGED/OTHER), numeric nullable transport_temperature_c, receipt_observation (max 1000). DAMAGED/OTHER require explanatory observation, but no field implies accepted/released.
+- Empty temperature means unknown; numeric zero remains zero. Invalid/nonfinite input rejected before writes. No universal temperature or shelf-life threshold introduced.
+- Response includes shipment_id, original item/supplier/Lot/expiry/quantity/unit, capture actor/time and inspection. Capture time is system time, not a backdated paper-event timestamp.
+- GET `/api/operations/:id/units` includes projected shipment plus reversed flag and exact QR membership. Old operations return shipment=null, never fabricated history. UI history button opens shipment/QR details with safe text rendering.
+- Staff may record an observation but cannot retrieve its free text later, consistent with existing sensitive-note policy. Admin can read it. No product prices or supplier contact details added.
+- No Location, quality release, recall, scheduled backup or monthly approval feature added in this increment.
+
+### Validation v0.2
+
+All runs 2026-12-30, local synthetic tests, source version identified by this report commit. `TMPDIR=/private/tmp node --test tests/*.test.mjs`: **105 passed, 0 failed, 0 skipped**. Exit 0. Temporary log `/private/tmp/stock-iso-final.log` is not committed.
+
+| Test ID | Requirement | Expected and actual | Result |
+|---|---|---|---|
+| VAL-008 | STK-001,004 | Same Lot twice gives different shipments; replay returns same shipment; 2+2 units remain 4; invalid temperature leaves quantity unchanged | PASS, subscription.test.mjs ISO receipt capture case |
+| VAL-009 | STK-012 | Staff initial/replayed response and details omit observation text; tenant B cannot access tenant A shipment | PASS, same integration case |
+| VAL-010 | STK-014 | Export real synthetic API backup, restore it through API, read same shipment/QR identity | PASS, same integration case |
+| VAL-011 | STK-004 | Unknown temperature=null, zero=0, negative finite allowed without invented acceptance rule; reject invalid enum/numbers/oversized reference and unexplained damaged packaging | PASS, receipt-inspection.test.mjs |
+| VAL-012 | STK-004,012 | Real headless Chrome at 1280×900 and 390×844 shows fields with no page overflow; FormData keeps zero and text; disabled controls omitted | PASS, synthetic browser fixture; no screenshot captured |
+| VAL-013 | STK-001–016 | Existing regression tests remain green | PASS, 105 total tests; not clinical UAT |
+
+Build syntax and git diff whitespace checks passed. No production tests or clinical acceptance performed. Staging deployment alone does not prove authenticated end-to-end UAT; designated users must test receiving a synthetic item and inspect its shipment in History.
+
+### Deployment / rollback
+
+Test Hospital deployed successfully on 2026-12-30: Worker version `e1d30260-7869-48be-9141-2e330c9c70ea`, with ISO_RECEIPT_CAPTURE=1. URL: https://mt-stock-test-hospital.farmmtcmu50.workers.dev . Authenticated user UAT remains pending. Production was not deployed.
+
+No D1 migration needed. Enable ISO_RECEIPT_CAPTURE only in explicitly authorized test config, deploy Worker/assets to Test Hospital. Existing Stock and QR quantities/history untouched. Rollback this observation-only increment by disabling capture in test config and deploying previous Worker/assets; shipment snapshots remain in journal/backup and must not be deleted. This rollback is valid only for observation foundation, not future enforced hold/release states (see v0.1 warning).
+
+Production deployment remains prohibited until explicit owner approval. Do not merge or use the main production deploy command as part of this task. Before future production activation, obtain signed UAT, document-control confirmation and legacy continuity policy.
+
+Revision 0.2 adds this foundation and preserves 0.1 evidence. Clinical criteria, quality gating, full FM forms and Multi-Location are still pending.
