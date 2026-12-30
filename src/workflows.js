@@ -1,3 +1,4 @@
+import {qualityEnabled,qualityIssueGuards} from './quality.js';
 import {receiptInspection,publicShipment} from './receipt-inspection.js';
 import {receiptShelfLife} from './shelf-life.js';
 import { receiptStageSql } from './procurement.js';
@@ -100,6 +101,7 @@ export function stockWorkflow(env,user,helpers){
   async editLot(body){
    admin();const op=await begin(body,'LOT_EDIT');if(op.replay)return op.replay;
    const itemId=String(body.item_id||''),oldLot=String(body.lot||''),oldExpiry=date(body.expiry_date),newLot=String(body.new_lot||'').trim(),newExpiry=date(body.new_expiry_date),why=reason(body.reason);
+   if(qualityEnabled(env)&&await query('SELECT 1 ok FROM quality_units u JOIN stock_units s ON s.barcode=u.barcode WHERE s.item_id=? AND s.lot=? AND s.expiry_date=? LIMIT 1',itemId,oldLot,oldExpiry).first())throw fail('รายการนี้มีข้อมูลคุณภาพแล้ว ต้องคง Lot/วันหมดอายุตามหลักฐานการรับเข้า',409);
    if(!newLot||newLot.length>100)throw fail('ระบุ Lot ไม่เกิน 100 ตัวอักษร');
    if(newLot===oldLot&&newExpiry===oldExpiry)throw fail('ยังไม่มีการเปลี่ยนแปลง Lot หรือวันหมดอายุ');
    const units=(await query('SELECT * FROM stock_units WHERE item_id=? AND lot=? AND expiry_date=? ORDER BY barcode LIMIT 2001',itemId,oldLot,oldExpiry).all()).results;
@@ -109,6 +111,7 @@ export function stockWorkflow(env,user,helpers){
    const signature=units.map(u=>u.barcode+':'+(u.last_operation||'')).join('|');
    const lotSignature=`SELECT COALESCE(group_concat(barcode||':'||last_operation,'|'),'') FROM (SELECT barcode,last_operation FROM stock_units WHERE item_id=? AND lot=? AND expiry_date=? ORDER BY barcode)`;
    const batch=[guard(op.id,`(${lotSignature})=?`,itemId,oldLot,oldExpiry,signature),guard(op.id,"NOT EXISTS(SELECT 1 FROM stock_units WHERE item_id=? AND lot=? AND expiry_date=? AND status<>'IN_STOCK')",itemId,oldLot,oldExpiry),guard(op.id,'NOT EXISTS(SELECT 1 FROM stock_units WHERE item_id=? AND lot=? AND expiry_date=?)',itemId,newLot,newExpiry)];
+   if(qualityEnabled(env))batch.push(guard(op.id,'NOT EXISTS(SELECT 1 FROM quality_units u JOIN stock_units s ON s.barcode=u.barcode WHERE s.item_id=? AND s.lot=? AND s.expiry_date=?)',itemId,oldLot,oldExpiry));
    for(const unit of units)batch.push(remember(op.id,unit,'IN_STOCK'));
    for(const parent of new Set(units.map(u=>u.parent_barcode).filter(Boolean))){
     batch.push(guard(op.id,"NOT EXISTS(SELECT 1 FROM stock_units WHERE parent_barcode=? AND (item_id<>? OR lot<>? OR expiry_date<>? OR status<>'IN_STOCK'))",parent,itemId,oldLot,oldExpiry));
@@ -119,7 +122,7 @@ export function stockWorkflow(env,user,helpers){
   },
   async receive(body){
    const op=await begin(body,'RECEIVE');if(op.replay)return op.replay;
-   const inspection=receiptInspection(body,env.ISO_RECEIPT_CAPTURE==='1');
+   const inspection=receiptInspection(body,env.ISO_RECEIPT_CAPTURE==='1'||qualityEnabled(env));
    const item=await activeItem(body.item_id), qty=integer(body.quantity,'จำนวน'), lot=String(body.lot||'').trim(),expiry=date(body.expiry_date);
    if(!lot||lot.length>100)throw fail('กรุณาระบุ Lot ไม่เกิน 100 ตัวอักษร');
    if(!item.supplier_id||item.supplier_id==='SUP-UNASSIGNED')throw fail('กรุณาระบุ Supplier ในรายการสินค้าก่อนรับเข้าคลัง');
@@ -166,21 +169,27 @@ export function stockWorkflow(env,user,helpers){
    }else printed.push(...labels(rows,item));
    rows.forEach(row=>batch.push(insertUnit(row),remember(op.id,row,'IN_STOCK')));
    batch.push(movement(op.id,'RECEIVE',item,lot,total,note,printed.map(l=>l.code)));
+   if(qualityEnabled(env)){
+    batch.push(query("INSERT INTO quality_shipments(shipment_id,item_id,lot,expiry_date,state,created_at,updated_at) VALUES(?,?,?,?,'QUARANTINE',?,?)",op.id,item.item_id,lot,expiry,timestamp(),timestamp()));
+    rows.forEach(row=>batch.push(query('INSERT INTO quality_units(barcode,shipment_id) VALUES(?,?)',row.barcode,op.id)));
+   }
    const shipment=inspection?{shipment_id:op.id,item_id:item.item_id,item_name:item.reagent_name,supplier_id:item.supplier_id,lot,expiry_date:expiry,quantity_sub:total,unit:item.sub_unit||item.main_unit,recorded_at:timestamp(),recorded_by:user.username,inspection}:null;
    return commit(op,body,batch,{labels:printed,total_sub:total,unit:item.sub_unit,item_name:item.reagent_name,...(shipment?{shipment}: {})},{itemId:item.item_id,prLine:body.pr_line_id||null,prQty,manualConfirmed:!body.pr_line_id&&body.confirm_manual_receipt===true,...(shipment?{shipment_id:op.id}:{})});
   },
   async consume(body){
-   const kind=body.kind==='DISPOSE'?'DISPOSE':'CONSUME',op=await begin(body,kind);if(op.replay)return op.replay;
-   if(body.kind&&!['DISPOSE','CONSUME'].includes(body.kind))throw fail('ประเภทการตัดไม่ถูกต้อง');
-   const why=kind==='DISPOSE'?reason(body.reason):String(body.note||'');
+   const kind=body.kind==='DISPOSE'?'DISPOSE':body.kind==='VERIFY_SAMPLE'?'VERIFY_SAMPLE':'CONSUME',op=await begin(body,kind);if(op.replay)return op.replay;
+   if(body.kind&&!['DISPOSE','CONSUME','VERIFY_SAMPLE'].includes(body.kind))throw fail('ประเภทการตัดไม่ถูกต้อง');
+   const why=['DISPOSE','VERIFY_SAMPLE'].includes(kind)?reason(body.reason):String(body.note||'');
    const target=await helpers.findStockTarget(env,String(body.barcode||'').trim());
    const qty=target.is_package?integer(body.package_quantity??target.quantity_sub,'จำนวนตัด'):1;
    const warnings=await helpers.fefoWarnings(env,target,qty);
    if(kind==='CONSUME'&&warnings.length&&!body.confirm_fefo)throw fail('พบ Lot ที่ควรใช้ก่อน กรุณาตรวจ FEFO และยืนยันใหม่',409);
+   if(qualityEnabled(env)&&kind==='CONSUME'&&warnings.length&&why.trim().length<3)throw fail('กรุณาระบุเหตุผล FEFO override อย่างน้อย 3 ตัวอักษร');
    const units=target.is_package?(await query(`SELECT * FROM stock_units WHERE parent_barcode=? AND status='IN_STOCK' ORDER BY expiry_date,received_at,barcode LIMIT ?`,target.barcode,qty).all()).results:[await query('SELECT * FROM stock_units WHERE barcode=?',target.barcode).first()];
    if(units.length!==qty)throw fail('จำนวนคงเหลือไม่พอ',409);
    const status=kind==='DISPOSE'?'DISPOSED':'USED';
    const batch=validateUnits(op.id,units);
+   if(kind!=='DISPOSE')batch.push(...await qualityIssueGuards(env,user,units,{sampling:kind==='VERIFY_SAMPLE',guard,id:op.id,reason:why}));
    for(const row of units){batch.push(remember(op.id,row,status),query('UPDATE stock_units SET status=?,used_at=?,used_by=?,note=?,last_operation=? WHERE barcode=?',status,timestamp(),user.username,why,op.id,row.barcode));}
    batch.push(...packageUpdates(units.map(u=>u.parent_barcode)),movement(op.id,kind,target,target.lot,qty,why,[target.barcode]));
    if(warnings.length&&kind==='CONSUME')batch.push(audit(op.id,'FEFO_OVERRIDE',warnings));
@@ -190,10 +199,19 @@ export function stockWorkflow(env,user,helpers){
   async reverse(body,id){
    admin();const op=await begin(body,'REVERSAL');if(op.replay)return op.replay;const why=reason(body.reason);
    const original=await query('SELECT * FROM stock_operations WHERE operation_id=?',id).first();
-   if(!original||!['RECEIVE','CONSUME','DISPOSE','ADJUSTMENT'].includes(original.kind))throw fail('รายการนี้ไม่รองรับการกลับรายการ',409);
+   if(!original||!['RECEIVE','CONSUME','DISPOSE','ADJUSTMENT','VERIFY_SAMPLE'].includes(original.kind))throw fail('รายการนี้ไม่รองรับการกลับรายการ',409);
    if(original.reversed_by)throw fail('กลับรายการนี้แล้ว',409);
    const entries=(await query('SELECT * FROM stock_operation_units WHERE operation_id=?',id).all()).results;
    const batch=[guard(op.id,"EXISTS(SELECT 1 FROM stock_operations WHERE operation_id=? AND reversed_by='')",id)],parents=[];
+   if(qualityEnabled(env)&&original.kind==='RECEIVE'){
+    if(await query('SELECT 1 ok FROM lot_verifications WHERE shipment_id=?',id).first())throw fail('มีบันทึกทวนสอบแล้ว ไม่สามารถกลับรายการรับเข้า',409);
+    batch.push(guard(op.id,'NOT EXISTS(SELECT 1 FROM lot_verifications WHERE shipment_id=?)',id));
+   }
+   if(qualityEnabled(env)&&original.kind==='VERIFY_SAMPLE'){
+    const condition="NOT EXISTS(SELECT 1 FROM stock_operation_units u JOIN quality_units qu ON qu.barcode=u.barcode JOIN quality_shipments qs ON qs.shipment_id=qu.shipment_id WHERE u.operation_id=? AND qs.state<>'QUARANTINE')";
+    if(!await query('SELECT 1 ok WHERE '+condition,id).first())throw fail('ส่งทวนสอบหรือมีคำตัดสินแล้ว ไม่สามารถกลับรายการตัวอย่างทวนสอบ',409);
+    batch.push(guard(op.id,condition,id));
+   }
    if(original.pr_line_id){
     const closed=await query("SELECT 1 found FROM purchase_requisition_items l JOIN purchase_requisitions p ON p.pr_id=l.pr_id WHERE l.line_id=? AND p.status='COMPLETED'",original.pr_line_id).first();
     if(closed)throw fail('ใบ PR จบกระบวนการแล้ว ไม่สามารถกลับรายการรับของได้',409);

@@ -17,7 +17,7 @@ export function inventoryMetrics(items,events,range){
   let closing=Number(i.qty_sub),opening=closing,used=0,received=0,wasted=0,hasMovement=false;const reasons={};
   for(const e of events.filter(e=>e.item_id===i.item_id)){
    const q=Number(e.qty),date=e.day;
-   const delta=e.type==='RECEIVE'||e.type==='REVERSAL_CONSUME'||e.type==='REVERSAL_DISPOSE'?q:['CONSUME','CONSUME_PACKAGE'].includes(e.type)||e.type==='DISPOSE'||e.type==='REVERSAL_RECEIVE'?-q:e.type==='ADJUSTMENT'?q:e.type==='REVERSAL_ADJUSTMENT'?-Number(e.adjustment||0):0;
+   const delta=e.type==='RECEIVE'||e.type==='REVERSAL_CONSUME'||e.type==='REVERSAL_DISPOSE'||e.type==='REVERSAL_VERIFY_SAMPLE'?q:['CONSUME','CONSUME_PACKAGE'].includes(e.type)||e.type==='DISPOSE'||e.type==='VERIFY_SAMPLE'||e.type==='REVERSAL_RECEIVE'?-q:e.type==='ADJUSTMENT'?q:e.type==='REVERSAL_ADJUSTMENT'?-Number(e.adjustment||0):0;
    if(date>range.end)closing-=delta;
    if(date>=range.start)opening-=delta;
    if(date<range.start||date>range.end)continue;

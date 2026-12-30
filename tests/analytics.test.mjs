@@ -58,3 +58,10 @@ test('this year starts January 1 and ends today including leap years',()=>{
 test('this quarter uses calendar quarter boundaries through today',()=>{
  for(const [today,start,days] of [['2026-01-01','2026-01-01',1],['2026-03-31','2026-01-01',90],['2026-04-01','2026-04-01',1],['2026-07-31','2026-07-01',31],['2026-10-23','2026-10-01',23],['2024-03-31','2024-01-01',91]])assert.deepEqual(period(new URLSearchParams('period=quarter'),today),{start,end:today,days});
 });
+
+test('verification sampling changes physical balance without claiming ordinary usage',()=>{
+ const item={item_id:'SYN',name:'Synthetic',qty_sub:8,unit_price:10};
+ const range={start:'2026-01-01',end:'2026-01-31',days:31};
+ const [row]=inventoryMetrics([item],[{item_id:'SYN',day:'2026-01-02',type:'VERIFY_SAMPLE',qty:3},{item_id:'SYN',day:'2026-01-03',type:'REVERSAL_VERIFY_SAMPLE',qty:1}],range);
+ assert.equal(row.opening_qty,10);assert.equal(row.closing_qty,8);assert.equal(row.used_qty,0);
+});

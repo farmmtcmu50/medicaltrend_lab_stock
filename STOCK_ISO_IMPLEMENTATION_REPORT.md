@@ -1,6 +1,8 @@
 # Stock–ISO implementation report
 
-Version: 0.2 · Updated: 2026-12-30 UTC
+Version: 0.3 · Updated: 2026-12-30 UTC
+
+Latest: shipment-scoped verification, explicit technical authority and atomic release/use restrictions implemented for Test Hospital only. Production unchanged. Full details and limitations are in the v0.3 section below; v0.2 is preserved in [IMPLEMENTATION_v0.2.md](docs/stock-iso/IMPLEMENTATION_v0.2.md).
 
 The v0.1 source assessment and baseline are preserved in [ASSESSMENT_v0.1.md](docs/stock-iso/ASSESSMENT_v0.1.md). The initial matrix below describes the original baseline; the update section records the implemented delta.
 
@@ -153,3 +155,101 @@ No D1 migration needed. Enable ISO_RECEIPT_CAPTURE only in explicitly authorized
 Production deployment remains prohibited until explicit owner approval. Do not merge or use the main production deploy command as part of this task. Before future production activation, obtain signed UAT, document-control confirmation and legacy continuity policy.
 
 Revision 0.2 adds this foundation and preserves 0.1 evidence. Clinical criteria, quality gating, full FM forms and Multi-Location are still pending.
+
+
+## v0.3 — Lot verification and controlled release (Test Hospital)
+
+Source parent: `4908329`; final source/build identified by this report's Git commit. Branch remains feature/stock-iso-assessment. Owner explicitly authorized development and deployment to test only. No production deployment, database migration, user/role assignment or data change performed on production.
+
+### Criteria actually read and interpretation
+
+Read owner-supplied current-folder QP-LAB-10 rev 00 effective 1 December 2569, sections 4, 5.4–5.8; QP-LAB-12 rev 00 (method-validation scope and prior approved performance requirements); FM-LAB-10-01 rev 00 (new Lot/new shipment/new brand); FM-LAB-14-01 rev 00 (per-assay TEa/lot-to-lot plan). FM-LAB-14-01 is an unfilled template, not a source of actual numerical TEa values. No numerical clinical acceptance thresholds were invented. QP-LAB-02 inspection from v0.2 continues to inform audit/retention design.
+
+Document text contains signature placeholders: document-control/approval authenticity remains for lab confirmation, not established by software. The feature follows supplied procedure structure while requiring a specifically delegated technical approver to approve item-specific criteria and source/version references before verification can proceed.
+
+QP-LAB-10 5.5 quantitative new Lot: two QC levels plus >=5 paired coded samples, comparison Lot/expiry and coverage statement. Quantitative same-Lot shipment: two QC levels with an already released same-Lot reference in the system. Qualitative: positive, negative, weak-positive when available, reason when unavailable. Consumables: trial/comparison and clinical acceptance statement. Quantitative limit must be <= configured TEa/2, with explicit percent or absolute metric/units; zero baseline cannot pass percent comparison. Same-Lot qualitative shipments conservatively require controls as well.
+
+Clinical reviewer still decides QC validity, relevant conditions/IFU, specimen coverage and completeness of linked evidence; automatic calculations alone do not release Stock. New method/manufacturer/equipment validation under QP-LAB-12 is not replaced by this Lot workflow.
+
+### Requirement delta
+
+| ID | Current status and evidence |
+|---|---|
+| STK-001 | Shipment linkage implemented for new receipts and explicit registration of existing RECEIVE operations with exact original QR membership. No inferred/backdated release. `quality_shipments`, `quality_units`, src/quality.js register; src/workflows.js receive. |
+| STK-002 | Partial: separate QUARANTINE / PENDING_VERIFICATION / RELEASED / REJECTED / HOLD from inventory status; physical/on-hand versus usable quantities. Expiry evaluated live, disposal remains inventory state. Full recall/in-use expiry pending. |
+| STK-003 | Implemented for ordinary lot-level issue: per-unit atomic guards block unreleased/held/rejected/expired/untracked/reversed-receipt Stock, including packages and direct API calls. No admin bypass. In-use expiry is not yet captured. |
+| STK-004 | Partial: previous structured observations retained and shown to authorized technical reviewer; manufacturer/IFU structured master fields and opening dates pending. |
+| STK-005 | Partial: electronic coded results, QC/evidence/criteria snapshots, method-specific form, return/reject/release and PDF printing. Immutable approved item/version criteria. QC evaluation is reviewer-attested; attachments and full method-validation integration pending. |
+| STK-006 | Implemented: quality_permissions independent of admin role, documented delegation reference, backend/atomic active-user checks, different submitter and decision maker. No default clinical authority assigned. |
+| STK-007 | Partial: released/unexpired-only FEFO, explicit override reason, distinct VERIFY_SAMPLE transaction and report type. Sampling changes physical balance, not ordinary usage metrics or patient-testing traceability. |
+| STK-008 | Preserved/extended: positive count adjustments remain unverified, quality membership survives inventory reversals, reviewed receipt or submitted sample reversals rejected; Lot/expiry edits cannot rewrite linked quality evidence. |
+| STK-009 | Partial: authorized shipment HOLD with audit, rejected decisions require NC/reference. Multi-shipment recall, CAPA and controlled new review after HOLD pending. |
+| STK-012 | Explicit technical data access: ordinary staff receives operational status/counts only; authorized verifier/releaser (which may be a staff account) receives required technical evidence. Supplier/commercial evidence permissions remain unchanged; quality forms have no price fields. |
+| STK-013 | Partial: CAS revisions, atomic audit with before/after form/criteria or decision, actors, UTC times, rationale, NC; final verification records cannot be edited or reopened by these endpoints. HOLD updates current shipment disposition while retaining approved record. Retention administration remains pending. |
+| STK-014 | Partial: backup v6 includes all 25 business tables; round-trip tests include criteria, permissions, exact QR mappings and released records. Enabled system rejects pre-v6 restore and retains sticky enforcement on restore. Scheduling/retention still not established. |
+
+### Routes, roles and record mapping
+
+- GET /api/me exposes feature and explicit technical permissions; UI visibility does not grant authority.
+- /api/quality/permissions GET/PUT: admin only, active named account and delegation reference; changes audited. Admin gets no automatic verify/release right.
+- /api/quality/criteria GET: technical/admin readers; POST: can_release only. New immutable per-item version, required source and acceptance criteria. No edit/delete endpoint.
+- /api/quality/shipments GET: operational list, filters independent from other menus, current on_hand and usable, legacy unverified count, limit 200 stated.
+- /api/quality/shipments/:id GET: state and public record metadata for ordinary staff; raw results, criteria, notes, evidence links and original inspection only for technical/admin readers.
+- PUT same route: save/submit require can_verify and own draft; return/release/reject require can_release and a different account from submitter; release requires all checks passing, nonexpired current Stock, affirmative acceptance review and reason; reject requires NC/evidence reference. hold requires can_release, released shipment and reason. Every write CAS-checks shipment/record revision and current authority in one D1 batch.
+- POST /api/quality/sample: can_verify only, reason, nonexpired quarantined exact units, before submission. Uses original stock idempotency, quantity and exact membership guards; reversal blocked once quality submission/decision exists.
+- POST /api/quality/register: can_verify only, original nonreversed RECEIVE with complete QR/Lot/expiry evidence; quantity-neutral, initial QUARANTINE, explicit reason and registration audit. Missing/unmatched legacy records and count additions cannot be registered as fabricated receipts.
+- Ordinary /api/consume and preview: enforced backend state/expiry checks; disposal remains separately permitted with required reason. /api/stock/available shows physical and usable quantities without changing physical Stock totals.
+- Movement reports include verification type; analytics reconstructs inventory sampling deltas without counting them as ordinary usage. Existing financial restrictions persist.
+
+FM-LAB-10-01 maps to quality_shipments + lot_verifications.criteria_json/form_json/evaluation_json and named submitter/reviewer/time/reason/NC/acceptance confirmation; quality_criteria stores approved version and authority. QR identity maps through quality_units to original stock_units and receipt journal. The print is an application record referencing FM-LAB-10-01, not an edited official master form or certification.
+
+### Validation v0.3
+
+Date 2026-12-30 UTC, local synthetic Miniflare D1 and actual Worker entry points, actual headless Chrome for UI. Source revision is this report's commit. Full suite: **117 tests passed, 0 failed, 0 skipped** (`TMPDIR=/private/tmp node --test tests/*.test.mjs`, temporary log /private/tmp/stock-quality-release.log). Final small scanner cache update additionally checked with scan-ui and quality API suites. Test environment isolated under ignored work/; no real patient records or real clinical approvals used.
+
+| Test ID | Requirement IDs | Expected / actual | Result / source |
+|---|---|---|---|
+| VAL-014 | STK-005,006,012 | Admin without clinical grant denied; staff cannot grant; immutable criterion versions and explicit limits validated / matched | PASS tests/quality.test.mjs authority case |
+| VAL-015 | STK-001–003,007 | Quarantine blocks single/package (including mixed-membership) issue and preview, sampling needs explicit permission and reason, same-Lot reference cannot be forged / matched | PASS quality quarantine case |
+| VAL-016 | STK-003,005,006,013 | Failed comparison cannot release; self-approval denied; return/correct/resubmit; concurrent approval commits once; final record immutable / matched | PASS quality failed verification case |
+| VAL-017 | STK-001–003,006 | New same-Lot shipment does not inherit release; revoked authority denied; HOLD and expired material cannot be used/sampled / matched | PASS quality same-Lot case |
+| VAL-018 | STK-003,008,014 | Legacy/count additions cannot gain release through quantity changes; v6 backup restores exact mappings/decisions; old restore blocked / matched | PASS quality legacy/backup case |
+| VAL-019 | STK-005 | Percent boundary/zero baseline, missing samples, qualitative and consumable specific checks / matched | PASS quality rule and category cases |
+| VAL-020 | STK-003,005,008,009 | Missing acceptance/NC rejected; REJECTED and expired cannot release/use; sampling reversal after decision denied / matched | PASS quality rejection case |
+| VAL-021 | STK-001,013 | Explicit legacy registration changes no quantity, requires original evidence, refuses changed Lot and repeated registration / matched | PASS quality registration case |
+| VAL-022 | STK-003,007,009 | Sticky DB enforcement overrides disabled config; quarantined earlier Lot absent from FEFO; hold/issue serializes with no post-hold use / matched | PASS quality sticky/race case |
+| VAL-023 | STK-007 | Sampling and reversal reconstruct physical quantity while ordinary used_qty remains 0 / matched | PASS tests/analytics.test.mjs verification case |
+| VAL-024 | STK-005,006,012 | Real browser verifier submits 5 coded pairs, independent reviewer confirms/releases, ordinary staff cannot see results/actions, mobile cards fit 390px / matched | PASS synthetic Chrome fixture, evidence images below |
+| VAL-025 | STK-001,008,014 | Restore private pre-migration Test Hospital SQL to isolated in-memory SQLite; quick_check=ok; compare every Stock QR/package identity, Lot, expiry, status and package quantity after additive migration / matched | PASS staging migration/recovery check; private runtime files excluded from Git |
+
+Synthetic UI evidence: [desktop form](docs/stock-iso/evidence/quality-review-desktop.png), [decision controls](docs/stock-iso/evidence/quality-review-decision.png), [mobile cards](docs/stock-iso/evidence/quality-mobile.png). These are synthetic UI fixtures, not screenshots of live clinical acceptance.
+
+### Migration and deployment safety
+
+Migration 0025_quality_verification.sql adds five tables/indexes only, no stock quantity/status/QR rewrite and no automatic release or permission grant. Applied manually to Test Hospital only, after a private SQL backup and isolated recovery check. Exact pre/post Stock and package snapshots matched. Do not rerun already-applied SQL or blindly run all historic migrations based on the ledger.
+
+Backup file and comparison data remain in ignored private .provisioning/backups with restricted permissions; no URLs, tokens, user records or backup contents are handoff artifacts. No source documents edited. Production D1/Worker/config unchanged.
+
+Test activation requires ISO_QUALITY_WORKFLOW=1 and a sticky settings.iso_quality_enforced=1. Current Worker honors sticky enforcement even if the environment/UI flag is disabled, and preserves it through restore. No legacy material is auto-released. All historical Stock lacking exact quality mapping is blocked from ordinary use until explicitly reconciled and reviewed. Existing Stock totals elsewhere remain physical/on-hand totals; use the quality page/consume list for available-to-use quantities.
+
+Rollback after activation must **not deploy an old unrestricted Worker** or delete quality rows. Disable the affected UI or halt issue while correcting the current guarded implementation; retain audit/criteria/decision/QR data and private backup. Destructive full restore is not a normal application rollback after new transactions. Migration is additive, so emergency forward fix is preferred.
+
+Test Hospital deployment/version and final smoke results are recorded after deployment below. UAT by designated actual lab users and lab-head/quality-manager signoff remains pending. Production requires a separate explicit owner authorization.
+
+### Remaining scope and handoff
+
+See [LOT_VERIFICATION_UAT.md](docs/stock-iso/LOT_VERIFICATION_UAT.md) for Thai user steps, role setup, 12 UAT cases and practical limits. No automatic role grants or real release decisions made in staging. Admin must use documented delegation to select actual verifier and reviewer, then authorized reviewer establishes actual item criteria before user UAT.
+
+Pending: actual signed criteria/master-control status, raw evidence file uploads (currently text/https references), opening/in-use expiry, multiple analytes automatically assessed per product, QP-LAB-12 full method validation, return-to-supplier/acceptance-failure resolution policy, full recall/CAPA, new review cycle after HOLD/final rejection, monthly review and scheduled retained backups. Multi-Location remains deferred by owner.
+
+No messages were sent to an ISO Agent or other person. Owner can transfer this report/evidence privately; no public handoff link or permission change was created. Do not assert ISO certification/conformity based on this increment.
+
+
+### v0.3 staging deployment outcome
+
+- Final Test Hospital Worker version: `555462d8-3663-46f6-bab0-c8df677d29f6`, deployed successfully on 2026-12-30. URL: https://mt-stock-test-hospital.farmmtcmu50.workers.dev . No production deployment.
+- Feature flags ISO_RECEIPT_CAPTURE=1 and ISO_QUALITY_WORKFLOW=1; sticky enforcement activation recorded as a system deployment audit, not as a clinician's release.
+- Remote verification: enforcement=1, technical grants=0, released shipments=0. No real technical role or clinical decision fabricated.
+- Live staging asset /quality.js returned 200 with current module; unauthenticated /api/quality/shipments and /api/quality/criteria returned 401. Authenticated staging user UAT has not been performed and remains pending.
+- Final full synthetic suite: 117/117 passed. Subsequent report-button/scanner UI verification: 32/32 passed. Dry-run bundle succeeded. Source syntax and diff whitespace checks passed.
+- Package quality checks use one indexed set predicate for selected QR membership, repeated inside the atomic write, rather than a remote read per unit. This is an implementation property, not a claimed production latency benchmark.

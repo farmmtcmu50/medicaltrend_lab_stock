@@ -37,7 +37,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
 const workflowUi = {busy:false,consumeBusy:false,operations:[],cursor:null,counts:[],prLines:[],recent:[]};
-let bindExecutiveUi,refreshExecutive,supplierReviews,shelfLifeReport,inventoryReport;
+let bindExecutiveUi,refreshExecutive,supplierReviews,shelfLifeReport,inventoryReport,qualityWorkflow;
 boot();
 
 async function boot() {
@@ -50,6 +50,8 @@ async function boot() {
   shelfLifeReport=createShelfLifeReport({$,$$,api,esc,renderTable,state,formatDateOnly});
   const {createInventoryReport}=await import("/inventory-report.js");
   inventoryReport=createInventoryReport({$,api,esc,renderTable,formatDateOnly,formatDateTime,downloadBlob});
+  const {createQualityWorkflow}=await import('/quality.js');
+  qualityWorkflow=createQualityWorkflow({state,$,$$,api,esc,renderTable,stockWrite,toast,refreshStock});
   bindUi();
   try {
     const me = await api("/api/me");
@@ -70,6 +72,7 @@ function bindUi() {
   supplierReviews.bind();
   shelfLifeReport.bind();
   inventoryReport.bind();
+  qualityWorkflow.bind();
   $("#openInventoryReport").addEventListener("click",()=>switchTab("inventory-report"));
   $$('[data-settings-tab]').forEach(button=>{
     button.addEventListener('click',()=>selectSettingsTab(button.dataset.settingsTab));
@@ -290,6 +293,7 @@ function switchTab(tab) {
   if (tab === "executive") refreshExecutive();
   if (tab === "shelf-life") shelfLifeReport.refresh();
   if (tab === "inventory-report") inventoryReport.refresh();
+  if (tab === "quality") qualityWorkflow.refresh().catch(error=>toast(error.message,true));
   if (tab === "items") { resizeItemsTable(); refreshItems().catch(error=>toast(error.message,true)); }
   if (tab === "machines") refreshMachineRegistry().catch(error=>toast(error.message,true));
   if (tab === "supplier-reviews") supplierReviews.refresh();
@@ -327,6 +331,8 @@ function showLoginError(message) {
 }
 
 async function refreshAll() {
+  const me=await api('/api/me');state.features=me.features||{};
+  $$('[data-quality-only]').forEach(node=>node.hidden=!state.features.iso_quality);
   await loadItemColumnPreference();
   await Promise.all([refreshMachineMaster(), refreshSupplierMaster(), refreshSettings(), refreshItems(), refreshDashboard(), refreshPrSuggestions(), refreshStock(), refreshReprintStock()]);
   await Promise.all([refreshReport(), refreshPurchaseRequisitions()]);
@@ -646,13 +652,14 @@ async function refreshStock() {
   const q = encodeURIComponent($("#stockSearch").value.trim());
   const res = await api(`/api/stock/available?q=${q}`);
   state.stock = res.rows;
+  state.qualityEnforced=!!res.quality_enforced;
   renderStock();
 }
 
 function renderStock() {
   renderTable($("#stockTable"), [
     ["barcode", "QR code"], ["reagent_name", "ชื่อ"], ["lot", "Lot"], ["expiry_date", "Expire"],
-    ["quantity_sub", "จำนวน"], ["sub_unit", "หน่วย"], ["received_at", "รับเมื่อ"], ["actions", "ตัดออก"],
+    ["quantity_sub", state.qualityEnforced?"จำนวนที่มีจริง":"จำนวน"], ...(state.qualityEnforced?[["usable_quantity","พร้อมใช้"],["quality_status","สถานะคุณภาพ"]]:[]), ["sub_unit", "หน่วย"], ["received_at", "รับเมื่อ"], ["actions", "ตัดออก"],
   ], state.stock.map((row) => ({ ...row, actions: row.barcode })), {
     actions: (_, row) => `<button data-manual-consume="${row.barcode}">ตัด Manual</button>`,
   });
@@ -702,7 +709,7 @@ function reportColumns(reportType) {
 
 async function setReportType(type) {
   const form = $("#reportForm");
-  form.type.value = ["receive","consume","dispose","adjustment","all"].includes(type)?type:"receive";
+  form.type.value = ["receive","consume","dispose","verification","adjustment","all"].includes(type)?type:"receive";
   $$("[data-report-type]").forEach((btn) => btn.classList.toggle("active", btn.dataset.reportType === form.type.value));
   await refreshReport();
 }
@@ -744,7 +751,7 @@ function printReport() {
   const meta = state.reportMeta || {};
   const labName = state.branding.lab_name;
   const logoSrc = state.branding.logo_data_url;
-  const title = ({receive:"รายงานรับเข้า",consume:"รายงานนำไปใช้",dispose:"รายงานตัดทิ้ง",adjustment:"รายงานปรับยอด",all:"ประวัติการเคลื่อนไหว"})[meta.report_type]||"รายงาน";
+  const title = ({receive:"รายงานรับเข้า",consume:"รายงานนำไปใช้",verification:"รายงานนำไปทวนสอบ",dispose:"รายงานตัดทิ้ง",adjustment:"รายงานปรับยอด",all:"ประวัติการเคลื่อนไหว"})[meta.report_type]||"รายงาน";
   const showBarcode = meta.report_type !== "receive";
   const rows = state.reportRows.map((row) => `
     <tr>
@@ -1567,7 +1574,7 @@ async function consume(data, options = {}) {
     state.stock = state.stock.flatMap((row) => {
       if (row.barcode !== result.barcode && row.barcode !== result.parent_barcode) return [row];
       const remaining = result.remaining_sub;
-      return remaining > 0 ? [{ ...row, quantity_sub: remaining }] : [];
+      return remaining > 0 ? [{ ...row, quantity_sub: remaining, ...('usable_quantity' in row?{usable_quantity:Math.max(0,Number(row.usable_quantity)-Number(result.consumed||0))}:{}) }] : [];
     });
     ["dashboard", "pr", "reprint", "reports", "settings"].forEach((tab) => state.stockViewsDirty.add(tab));
     renderStock();
@@ -1989,7 +1996,7 @@ function showWorkflowLabels(labels){
  const panel=$('#workflowLabels');
  if(panel){panel.hidden=!labels.length;}
 }
-function workflowTypeLabel(kind){return ({RECEIVE:'รับเข้า',CONSUME:'นำไปใช้',DISPOSE:'ตัดทิ้ง',ADJUSTMENT:'ปรับยอด',COUNT_DRAFT:'บันทึกผลนับ',REVERSAL:'กลับรายการ',LOT_EDIT:'แก้ไขข้อมูล Lot',REVERSAL_RECEIVE:'กลับการรับเข้า',REVERSAL_CONSUME:'คืนจากการใช้',REVERSAL_DISPOSE:'คืนจากการตัดทิ้ง',REVERSAL_ADJUSTMENT:'กลับการปรับยอด'})[kind]||kind;}
+function workflowTypeLabel(kind){return ({RECEIVE:'รับเข้า',CONSUME:'นำไปใช้',VERIFY_SAMPLE:'นำไปทวนสอบ',REVERSAL_VERIFY_SAMPLE:'คืนจากการทวนสอบ',DISPOSE:'ตัดทิ้ง',ADJUSTMENT:'ปรับยอด',COUNT_DRAFT:'บันทึกผลนับ',REVERSAL:'กลับรายการ',LOT_EDIT:'แก้ไขข้อมูล Lot',REVERSAL_RECEIVE:'กลับการรับเข้า',REVERSAL_CONSUME:'คืนจากการใช้',REVERSAL_DISPOSE:'คืนจากการตัดทิ้ง',REVERSAL_ADJUSTMENT:'กลับการปรับยอด'})[kind]||kind;}
 function showScanResult(result,target){
  const row={barcode:result.barcode,item:result.item_name||target.reagent_name,lot:result.lot||target.lot,quantity:result.consumed,unit:result.unit||target.sub_unit||'',time:Date.now(),kind:result.kind||'CONSUME'};
  if(!workflowUi.recent.some(r=>r.operation_id===result.operation_id))workflowUi.recent.unshift({...row,operation_id:result.operation_id});
@@ -2038,7 +2045,7 @@ async function refreshOperations(append=false){
  $('#moreOperationsBtn').hidden=!res.next_cursor;
  renderTable($('#operationsTable'),[['created_at','เวลา'],['kind','ประเภท'],['reagent_name','สินค้า'],['lot','Lot'],['quantity','จำนวน'],['unit','หน่วย'],['shelf_life_days','Shelf life (วัน)'],['shelf_life_grade','เกรด'],['username','ผู้ทำรายการ'],...(canViewPrices()?[['reason','เหตุผล']]:[]),['operation_id','รหัสรายการ'],['action','การดำเนินการ']],workflowUi.operations,{
   kind:workflowTypeLabel,
-  action:(_,row)=>`<button data-detail-operation="${esc(row.operation_id)}">${row.kind==='RECEIVE'?'การจัดส่ง / QR':'ดู QR'}</button>`+(row.reversed_by?'กลับรายการแล้ว':state.user.role==='admin'&&['RECEIVE','CONSUME','DISPOSE','ADJUSTMENT'].includes(row.kind)?`<button data-reverse-operation="${esc(row.operation_id)}">กลับรายการ</button>`:''),
+  action:(_,row)=>`<button data-detail-operation="${esc(row.operation_id)}">${row.kind==='RECEIVE'?'การจัดส่ง / QR':'ดู QR'}</button>`+(row.reversed_by?'กลับรายการแล้ว':state.user.role==='admin'&&['RECEIVE','CONSUME','DISPOSE','ADJUSTMENT','VERIFY_SAMPLE'].includes(row.kind)?`<button data-reverse-operation="${esc(row.operation_id)}">กลับรายการ</button>`:''),
  });
  $$('[data-detail-operation]').forEach(button=>button.addEventListener('click',async()=>{
   try { const result=await api(`/api/operations/${encodeURIComponent(button.dataset.detailOperation)}/units`);$('#operationDetailsRows').innerHTML='';if(result.shipment){const shipment=result.shipment,inspection=shipment.inspection,condition={NOT_RECORDED:'ยังไม่ได้บันทึก',INTACT:'สมบูรณ์',DAMAGED:'ชำรุด',OTHER:'อื่น ๆ'};const summary=document.createElement('p');summary.textContent=`การจัดส่ง ${shipment.shipment_id} · Lot ${shipment.lot} · ${shipment.quantity_sub} ${shipment.unit} · ${result.reversed?'กลับรายการแล้ว · ':''}ยังไม่ประเมินคุณภาพ / ยังไม่ใช่ผลปล่อยใช้ · ใบส่งของ: ${inspection.delivery_reference||'ไม่ระบุ'} · บรรจุภัณฑ์: ${condition[inspection.packaging_condition]||inspection.packaging_condition} · อุณหภูมิ: ${inspection.transport_temperature_c===null?'ไม่ได้วัด':inspection.transport_temperature_c+' °C'}`+(inspection.observation?' · ข้อสังเกต: '+inspection.observation:'');$('#operationDetailsRows').appendChild(summary);}renderTable($('#operationDetailsRows').appendChild(document.createElement('table')),[['barcode','QR'],['after_status','สถานะหลังทำรายการ'],['current_status','สถานะปัจจุบัน']],result.rows);$('#operationDetailsDialog').showModal(); }catch(error){toast(error.message,true);}

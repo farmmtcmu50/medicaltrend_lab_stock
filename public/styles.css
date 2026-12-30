@@ -1161,3 +1161,23 @@ th[data-key="select"] { width:44px; min-width:44px; }
   #consumeForm .consume-kind { grid-row: 2; }
   #consumeForm .consume-submit { grid-row: 2; grid-column: 2; }
 }
+
+/* Quality workflow: preserve a compact table on desktop and readable cards on phones. */
+#quality .panel{margin-top:12px}
+#quality fieldset,#qualityVerificationDialog fieldset{min-width:0;border:1px solid var(--border,#d9e2ef);border-radius:10px;padding:14px}
+#quality legend,#qualityVerificationDialog legend{font-weight:700}
+#qualitySampleRows input{min-width:80px;width:100%}
+.quality-cards{display:none}
+.quality-status{font-weight:700}
+.quality-status.RELEASED{color:#087957}
+.quality-status.REJECTED,.quality-status.HOLD{color:#b42318}
+.quality-status.QUARANTINE,.quality-status.PENDING_VERIFICATION{color:#946200}
+#qualitySelectedCriteria{white-space:pre-line}
+@media(max-width:640px){
+ #quality>.table-wrap{display:none}
+ .quality-cards{display:grid;gap:10px}
+ .quality-cards article{border:1px solid #d9e2ef;border-radius:12px;background:white;padding:14px}
+ #qualityVerificationDialog{width:calc(100vw - 16px);max-width:calc(100vw - 16px)}
+ #qualityVerificationDialog .panel{padding:12px}
+ #qualityVerificationActions{flex-wrap:wrap}
+}
