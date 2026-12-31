@@ -174,7 +174,7 @@
 
       <section id="quality" class="tab">
         <header class="page-head"><div><h2>ทวนสอบ / อนุมัติปล่อยใช้ Lot</h2><p class="muted">แยกตามการจัดส่ง · QP-LAB-10 / FM-LAB-10-01</p></div><button id="refreshQualityBtn" type="button">รีเฟรช</button></header>
-        <p id="qualityStatus" class="panel" role="status"></p>
+        <div id="qualityStatus" class="panel" role="status"></div>
         <form id="qualityFilters" class="toolbar"><input name="q" placeholder="สินค้า / Lot / รหัสจัดส่ง" aria-label="ค้นหาการจัดส่ง"><select name="state" aria-label="สถานะคุณภาพ"><option value="">ทุกสถานะ</option><option value="QUARANTINE">รอทวนสอบ</option><option value="PENDING_VERIFICATION">รออนุมัติ</option><option value="RELEASED">ปล่อยใช้แล้ว</option><option value="REJECTED">ไม่ยอมรับ</option><option value="HOLD">ระงับใช้</option></select><button class="primary">ค้นหา</button></form>
         <div class="table-wrap"><table id="qualityShipmentsTable"></table></div><div id="qualityShipmentCards" class="quality-cards"></div>
         <details id="qualityLegacyPanel" class="panel" hidden><summary>ลงทะเบียนการจัดส่งเดิมเพื่อทวนสอบ</summary><p class="muted">อ้างอิงรหัสรับเข้าจากประวัติและ QR ต้นฉบับเท่านั้น ไม่สร้างยอดเพิ่ม ไม่อนุมัติย้อนหลัง รายการที่แก้ Lot/หมดอายุจนไม่ตรงต้นฉบับต้องตรวจสอบแยก</p><form id="qualityLegacyForm" class="grid-form"><label>รหัสรับเข้าต้นฉบับ (OP-...)<input name="shipment_id" maxlength="150" required></label><label>เหตุผล / หลักฐานตรวจสอบ<input name="reason" maxlength="1000" required></label><button class="primary">ลงทะเบียนเป็นรอทวนสอบ</button></form></details>

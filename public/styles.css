@@ -1183,3 +1183,27 @@ th[data-key="select"] { width:44px; min-width:44px; }
 }
 #qualityFilesPanel p,#qualityPendingFiles{overflow-wrap:anywhere}
 #qualityFilesPanel button{margin:3px}
+/* Quality overview and delegation controls stay compact at every viewport. */
+#qualityStatus{padding:0;overflow:hidden}
+.quality-mode-banner{display:flex;align-items:center;gap:16px;padding:14px 20px;background:#fff8e5;border-bottom:1px solid #f1dfae;color:#735510}
+.quality-mode-banner.enforced{background:#eaf8f2;color:#126447;border-color:#c9e8db}
+.quality-mode-banner span{font-size:14px;line-height:1.5}
+.quality-overview{display:grid;grid-template-columns:1fr 1.4fr 1fr;gap:20px;padding:18px 20px;align-items:center}
+.quality-overview>div{display:grid;gap:6px}.quality-overview>div>span{font-size:13px;color:#64748b}
+.quality-overview strong{font-size:24px;line-height:1.3}.quality-overview small{font-size:13px;font-weight:500;color:#64748b}
+.quality-overview p{margin:0;color:#64748b;font-size:13px;line-height:1.7}
+#qualityFilters{gap:10px;margin:18px 0 12px;align-items:center}
+#qualityFilters input{flex:1;min-width:160px}#qualityFilters select{width:210px}
+#qualityPermissionsForm{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start;margin:18px 0}
+#qualityPermissionsForm label:has(input[type=checkbox]){display:flex;flex-direction:row;align-items:center;gap:10px;padding:14px;border:1px solid #d9e2ef;border-radius:10px;background:#f8fafc;min-height:54px;cursor:pointer}
+#qualityPermissionsForm input[type=checkbox]{appearance:auto;width:18px;height:18px;min-height:18px;padding:0;flex:0 0 18px;margin:0;accent-color:#216cec}
+#qualityPermissionsForm label:first-child{grid-column:1/-1}
+#qualityPermissionsForm>button{width:auto;justify-self:start;padding:10px 22px}
+#qualityPermissionsList{border-top:1px solid #e3e9f2;padding-top:16px}
+.quality-permission-roster{display:grid;gap:8px;margin-top:12px}
+.quality-permission-roster article{display:grid;grid-template-columns:minmax(100px,1fr) 70px 110px 110px;gap:10px;align-items:center;padding:10px 14px;background:#f8fafc;border:1px solid #e3e9f2;border-radius:9px}
+.quality-role{font-size:12px;color:#64748b}
+.quality-permission-chip{padding:5px 10px;border-radius:20px;background:#e9edf3;color:#64748b;font-size:13px;text-align:center}
+.quality-permission-chip.enabled{background:#dcf5e9;color:#126447}
+.quality-empty{padding:24px;text-align:center;color:#64748b;background:#fff;border:1px dashed #ccd7e6;border-radius:10px;margin:12px 0}
+@media(max-width:640px){.quality-mode-banner{align-items:flex-start;flex-direction:column;gap:5px}.quality-overview{grid-template-columns:1fr;gap:16px}#qualityPermissionsForm{grid-template-columns:1fr}#qualityFilters select{flex:1;width:auto}.quality-permission-roster article{grid-template-columns:1fr 60px}.quality-permission-chip{text-align:left}#qualityPermissionsForm .span-2{grid-column:1}}

@@ -24,7 +24,8 @@ export function createQualityWorkflow({state,$,$$,api,esc,renderTable,stockWrite
   if(state.user.role!=='admin')return;
   const result=await api('/api/quality/permissions');permissionRows=result.rows;
   $('#qualityPermissionsForm').elements.username.innerHTML=permissionRows.map(row=>`<option value="${esc(row.username)}">${esc(row.username)} (${esc(row.role)})</option>`).join('');syncPermissionForm();
-  $('#qualityPermissionsList').innerHTML=permissionRows.map(row=>`<p>${esc(row.username)} · ทวนสอบ: ${row.can_verify?'ได้':'ไม่ได้'} · อนุมัติ: ${row.can_release?'ได้':'ไม่ได้'}</p>`).join('');
+  $('#qualityPermissionsList').innerHTML='<h4>สิทธิ์ที่กำหนดไว้</h4><div class="quality-permission-roster">'+permissionRows.map(row=>`<article><strong>${esc(row.username)}</strong><span class="quality-role">${esc(row.role)}</span><span class="quality-permission-chip ${row.can_verify?'enabled':''}">ทวนสอบ ${row.can_verify?'✓':'—'}</span><span class="quality-permission-chip ${row.can_release?'enabled':''}">อนุมัติ ${row.can_release?'✓':'—'}</span></article>`).join('')+'</div>';
+
  }
  async function loadCriteria(){
   if(!(state.user.role==='admin'||permissions.can_verify||permissions.can_release)){criteria=[];return;}
@@ -38,9 +39,11 @@ export function createQualityWorkflow({state,$,$$,api,esc,renderTable,stockWrite
    const result=await api('/api/quality/shipments?'+new URLSearchParams(new FormData($('#qualityFilters'))));if(version!==requestVersion)return;
    permissions=result.permissions;
    const mode=result.enforced?'บังคับตรวจคุณภาพก่อนเบิก':'โหมดเตรียมใช้งาน — ยังไม่บังคับห้ามเบิก รอหัวหน้า Lab ยืนยันแผน';
-   $('#qualityStatus').textContent=`${mode} · แสดง ${result.rows.length} การจัดส่ง (สูงสุด ${result.limit}) · Stock เดิม / ตรวจนับเพิ่มที่ยังไม่มีหลักฐานการปล่อยใช้ ${result.legacy_unverified} หน่วยย่อย${result.enforced?' ถูกห้ามเบิกใช้งาน':' (ไม่มีผลอนุมัติย้อนหลัง)'} · จำนวนที่มีจริงแยกจากจำนวนผ่านทวนสอบ`;
+   $('#qualityStatus').innerHTML=`<div class="quality-mode-banner ${result.enforced?'enforced':'preparation'}"><strong>${result.enforced?'บังคับตรวจคุณภาพก่อนเบิก':'โหมดเตรียมใช้งาน'}</strong><span>${result.enforced?'เบิกได้เฉพาะสินค้าที่ปล่อยใช้แล้วและไม่หมดอายุ':'การเบิกยังทำงานตามเดิม รอหัวหน้า Lab ยืนยันแผนก่อนเปิดบังคับ'}</span></div><div class="quality-overview"><div><span>การจัดส่งที่แสดง</span><strong>${number(result.rows.length)} <small>/ สูงสุด ${number(result.limit)}</small></strong></div><div><span>Stock เดิมที่ยังไม่มีหลักฐานปล่อยใช้</span><strong>${number(result.legacy_unverified)} <small>หน่วยย่อย</small></strong></div><p>จำนวนที่มีจริงแยกจากจำนวนผ่านทวนสอบ<br>ไม่มีการสร้างผลอนุมัติย้อนหลัง</p></div>`;
+
    $('#qualitySamplingPanel').hidden=!permissions.can_verify;$('#qualityLegacyPanel').hidden=!permissions.can_verify;$('#qualityCriteriaPanel').hidden=!permissions.can_release;$('#qualityPermissionsPanel').hidden=state.user.role!=='admin';
    const actions=(_,row)=>`<button type="button" data-quality-open="${esc(row.shipment_id)}">${result.technical?'เปิดใบทวนสอบ':'ดูสถานะ'}</button>`;
+   $('#qualityEmptyState')?.remove();if(!result.rows.length){const empty=document.createElement('p');empty.id='qualityEmptyState';empty.className='quality-empty';empty.textContent='ยังไม่มีการจัดส่งในเงื่อนไขนี้ · รับสินค้าใหม่ หรือลงทะเบียนการจัดส่งเดิมเพื่อเริ่มทวนสอบ';$('#qualityShipmentCards').after(empty);}
    renderTable($('#qualityShipmentsTable'),[['reagent_name','สินค้า'],['lot','Lot'],['expiry_date','หมดอายุ'],['state','คุณภาพ'],['on_hand','มีจริง'],['usable',result.enforced?'พร้อมใช้':'ผ่านทวนสอบ'],['created_at','รับเมื่อ'],['shipment_id','รหัสจัดส่ง'],['action','จัดการ']],result.rows,{state:status,created_at:date,action:actions});
    $('#qualityShipmentCards').innerHTML=result.rows.map(row=>`<article><strong>${esc(row.reagent_name)}</strong><p>Lot ${esc(row.lot)} · หมดอายุ ${esc(row.expiry_date)}</p><p>${status(row.state)}${row.reversed_by?' · กลับรายการแล้ว':''}</p><p>มีจริง ${number(row.on_hand)} · ${result.enforced?'พร้อมใช้':'ผ่านทวนสอบ'} ${number(row.usable)} ${esc(row.sub_unit||row.main_unit)}</p>${actions(null,row)}</article>`).join('');
    $$('[data-quality-open]').forEach(button=>button.addEventListener('click',()=>run(()=>open(button.dataset.qualityOpen))));
