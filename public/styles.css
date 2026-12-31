@@ -1181,3 +1181,5 @@ th[data-key="select"] { width:44px; min-width:44px; }
  #qualityVerificationDialog .panel{padding:12px}
  #qualityVerificationActions{flex-wrap:wrap}
 }
+#qualityFilesPanel p,#qualityPendingFiles{overflow-wrap:anywhere}
+#qualityFilesPanel button{margin:3px}

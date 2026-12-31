@@ -18,9 +18,9 @@ export function cleanQualityCriteria(body){
  return config;
 }
 const answer=(v,label)=>{if(!['PASS','FAIL'].includes(v))throw fail(`กรุณาระบุผล ${label}`);return v;};
-export function cleanQualityForm(body,criteria,{complete=false}={}){
+export function cleanQualityForm(body,criteria,{complete=false,hasEvidenceFiles=false}={}){
  const kind=body.kind;if(!['NEW_LOT','SAME_LOT_SHIPMENT','NEW_BRAND'].includes(kind))throw fail('ประเภท Lot/การจัดส่งไม่ถูกต้อง');
- const form={kind,conditions:qualityText(body.conditions,'สภาวะการทวนสอบ',1000,complete),summary:qualityText(body.summary,'สรุปผล',2000,complete),evidence:qualityText(body.evidence,'หลักฐาน/เลขเอกสาร',2000,complete),evidence_link:qualityText(body.evidence_link,'ลิงก์หลักฐาน',2000),reference_lot:qualityText(body.reference_lot,'Lot เปรียบเทียบ',100),reference_expiry:qualityText(body.reference_expiry,'วันหมดอายุ Lot เปรียบเทียบ',10),coverage:qualityText(body.coverage,'การครอบคลุมช่วงค่า',1000),weak_positive_reason:qualityText(body.weak_positive_reason,'เหตุผลไม่มีตัวอย่างบวกอ่อน',1000)};
+ const form={kind,conditions:qualityText(body.conditions,'สภาวะการทวนสอบ',1000,complete),summary:qualityText(body.summary,'สรุปผล',2000,complete),evidence:qualityText(body.evidence,'หลักฐาน/เลขเอกสาร',2000,complete&&!body.evidence_link&&!hasEvidenceFiles),evidence_link:qualityText(body.evidence_link,'ลิงก์หลักฐาน',2000),reference_lot:qualityText(body.reference_lot,'Lot เปรียบเทียบ',100),reference_expiry:qualityText(body.reference_expiry,'วันหมดอายุ Lot เปรียบเทียบ',10),coverage:qualityText(body.coverage,'การครอบคลุมช่วงค่า',1000),weak_positive_reason:qualityText(body.weak_positive_reason,'เหตุผลไม่มีตัวอย่างบวกอ่อน',1000)};
  if(form.evidence_link){let url;try{url=new URL(form.evidence_link);}catch{throw fail('ลิงก์หลักฐานไม่ถูกต้อง');}if(url.protocol!=='https:'||url.username||url.password)throw fail('หลักฐานต้องเป็นลิงก์ https โดยไม่มีรหัสผ่านใน URL');}
  if(form.reference_expiry&&(!/^\d{4}-\d{2}-\d{2}$/.test(form.reference_expiry)||!Number.isFinite(Date.parse(form.reference_expiry))||new Date(form.reference_expiry).toISOString().slice(0,10)!==form.reference_expiry||Number(form.reference_expiry.slice(0,4))>2199||Number(form.reference_expiry.slice(0,4))<1900))throw fail('วันหมดอายุ Lot เปรียบเทียบไม่ถูกต้อง');
  const checks=[];

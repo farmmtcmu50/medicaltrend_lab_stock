@@ -27,6 +27,9 @@
   ],
   "vars": {
     "APP_NAME": "Medical Trend Lab Stock",
-    "ACCESS_TEAM_DOMAIN": "https://medicaltrend.cloudflareaccess.com"
+    "ACCESS_TEAM_DOMAIN": "https://medicaltrend.cloudflareaccess.com",
+    "ISO_RECEIPT_CAPTURE": "1",
+    "ISO_QUALITY_WORKFLOW": "1",
+    "ISO_QUALITY_ENFORCE": "0"
   }
 }

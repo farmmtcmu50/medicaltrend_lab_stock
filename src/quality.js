@@ -1,11 +1,12 @@
+import {cleanQualityFileChanges,qualityFileMetadata,qualityFileResponse,QUALITY_FILE_COUNT} from './quality-files.js';
 import {publicShipment} from './receipt-inspection.js';
 import {cleanQualityCriteria,cleanQualityForm,qualityText} from './quality-rules.js';
 export const qualityEnabled=env=>env.ISO_QUALITY_WORKFLOW==='1';
+export const qualityEnforced=env=>env.ISO_QUALITY_ENFORCE==='1';
 // Activation is sticky in DB: switching a UI/config flag off must not bypass established holds.
 export async function qualityEnvironment(env){
- if(qualityEnabled(env))return env;
  const setting=await env.DB.prepare("SELECT value FROM settings WHERE key='iso_quality_enforced'").first();
- return setting?.value==='1'?{...env,ISO_QUALITY_WORKFLOW:'1'}:env;
+ return setting?.value==='1'?{...env,ISO_QUALITY_WORKFLOW:'1',ISO_QUALITY_ENFORCE:'1'}:env;
 }
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
 const now=()=>new Date().toISOString();
@@ -23,6 +24,7 @@ export async function qualityIssueGuards(env,user,units,{sampling=false,guard,id
   if(sampling)throw fail('ยังไม่เปิดใช้การทวนสอบ',404);
   return [];
  }
+ if(!sampling&&!qualityEnforced(env))return [];
  const permission=await qualityPermissions(env,user);
  if(sampling&&!permission.can_verify)throw fail('ไม่มีสิทธิ์นำสินค้าไปทวนสอบ',403);
  if(sampling&&String(reason||'').trim().length<3)throw fail('กรุณาระบุเหตุผลและการทวนสอบที่ใช้ตัวอย่าง');
@@ -43,11 +45,18 @@ const permissionGuard=(env,id,user,key)=>guard(env,id,`EXISTS(SELECT 1 FROM qual
 function publicRecord(row,technical){
  if(!row)return null;
  const base={shipment_id:row.shipment_id,status:row.status,revision:row.revision,submitted_by:row.submitted_by,submitted_at:row.submitted_at,reviewed_by:row.reviewed_by,reviewed_at:row.reviewed_at};
- return technical?{...base,criteria_id:row.criteria_id,criteria:JSON.parse(row.criteria_json),form:JSON.parse(row.form_json),evaluation:JSON.parse(row.evaluation_json),review_reason:row.review_reason,incident_ref:row.incident_ref,acceptance_confirmed:!!row.acceptance_confirmed}:base;
+ return technical?{...base,updated_by:row.updated_by,criteria_id:row.criteria_id,criteria:JSON.parse(row.criteria_json),form:JSON.parse(row.form_json),evaluation:JSON.parse(row.evaluation_json),review_reason:row.review_reason,incident_ref:row.incident_ref,acceptance_confirmed:!!row.acceptance_confirmed}:base;
 }
 export async function qualityApi(request,env,user,readBody){
  if(!qualityEnabled(env))throw fail('ยังไม่เปิดใช้ขั้นตอนทวนสอบในระบบนี้',404);
  const url=new URL(request.url),path=url.pathname.replace(/^\/api\/quality/,''),method=request.method,permissions=await qualityPermissions(env,user),technical=user.role==='admin'||permissions.can_verify||permissions.can_release;
+ const fileMatch=path.match(/^\/files\/([^/]+)$/);
+ if(fileMatch&&method==='GET'){
+  if(!technical)throw fail('ไม่มีสิทธิ์ดาวน์โหลดหลักฐานทางเทคนิค',403);
+  const file=await env.DB.prepare('SELECT * FROM lot_verification_files WHERE file_id=?').bind(decodeURIComponent(fileMatch[1])).first();
+  if(!file)throw fail('ไม่พบไฟล์หลักฐาน',404);
+  return qualityFileResponse(file);
+ }
  if(path==='/permissions'){
   if(user.role!=='admin')throw fail('เฉพาะผู้ดูแลกำหนดสิทธิ์ตามหนังสือมอบหมาย',403);
   if(method==='GET')return {ok:true,rows:(await env.DB.prepare('SELECT u.username,u.role,COALESCE(p.can_verify,0) can_verify,COALESCE(p.can_release,0) can_release,p.authorization_ref,p.updated_by,p.updated_at FROM users u LEFT JOIN quality_permissions p ON p.username=u.username WHERE u.is_active=1 ORDER BY u.username').all()).results};
@@ -98,7 +107,7 @@ export async function qualityApi(request,env,user,readBody){
     WHERE (?='' OR q.state=?) AND (?='' OR instr(lower(i.reagent_name||' '||q.lot||' '||q.shipment_id),lower(?))>0)
     ORDER BY q.created_at DESC,q.shipment_id DESC LIMIT 200`).bind(status,status,search,search).all()).results;
   const legacy=await env.DB.prepare("SELECT COUNT(*) n FROM stock_units s WHERE s.status='IN_STOCK' AND NOT EXISTS(SELECT 1 FROM quality_units u WHERE u.barcode=s.barcode)").first();
-  return {ok:true,rows,permissions,technical,legacy_unverified:Number(legacy.n),limit:200};
+  return {ok:true,rows,permissions,technical,enforced:qualityEnforced(env),legacy_unverified:Number(legacy.n),limit:200};
  }
  const match=path.match(/^\/shipments\/([^/]+)$/);
  if(match){
@@ -107,7 +116,8 @@ export async function qualityApi(request,env,user,readBody){
   const {receipt_json,...shipment}=raw;
   const receipt=publicShipment(receipt_json?JSON.parse(receipt_json):null,technical);
   const record=await env.DB.prepare('SELECT * FROM lot_verifications WHERE shipment_id=?').bind(id).first();
-  if(method==='GET')return {ok:true,shipment,receipt,record:publicRecord(record,technical),permissions,technical};
+  const files=technical?(await env.DB.prepare('SELECT file_id,file_name,file_type,byte_size,uploaded_revision,uploaded_by,uploaded_at,removed_revision,removed_by,removed_at FROM lot_verification_files WHERE shipment_id=? ORDER BY uploaded_at,file_id').bind(id).all()).results:[];
+  if(method==='GET')return {ok:true,shipment,receipt,record:publicRecord(record,technical),permissions,technical,enforced:qualityEnforced(env),...(technical?{attachments:files.filter(f=>!f.removed_at),attachment_history:files.filter(f=>f.removed_at)}:{})};
   if(method==='PUT'){
    const body=await readBody(request),action=body.action;
    if(!['save','submit','return','release','reject','hold'].includes(action))throw fail('คำสั่งไม่ถูกต้อง');
@@ -117,17 +127,27 @@ export async function qualityApi(request,env,user,readBody){
    if(shipment.reversed_by)throw fail('การรับเข้านี้ถูกกลับรายการแล้ว',409);
    const guardId=crypto.randomUUID(),stamp=now(),statements=[permissionGuard(env,guardId,user,decision?'can_release':'can_verify'),guard(env,guardId,"EXISTS(SELECT 1 FROM quality_shipments q JOIN stock_operations o ON o.operation_id=q.shipment_id WHERE q.shipment_id=? AND q.revision=? AND q.state=? AND o.reversed_by='')",id,shipment.revision,shipment.state),guard(env,guardId,'COALESCE((SELECT revision FROM lot_verifications WHERE shipment_id=?),0)=?',id,record?.revision||0)];
    let details;
+   if(!['save','submit'].includes(action)&&body.attachment_changes!==undefined)throw fail('แก้ไขไฟล์ได้เฉพาะแบบร่าง');
    if(action==='save'||action==='submit'){
     if(shipment.state!=='QUARANTINE'||record&&record.status!=='DRAFT')throw fail('แก้ไขได้เฉพาะแบบร่างที่ยังไม่ตัดสิน',409);
     if(record&&record.updated_by!==user.username)throw fail('แก้ไขได้เฉพาะแบบร่างที่ตนเองรับผิดชอบ',403);
     const criteria=await env.DB.prepare('SELECT * FROM quality_criteria WHERE criteria_id=? AND item_id=?').bind(String(body.criteria_id||''),shipment.item_id).first();
     if(!criteria)throw fail('ต้องเลือกเกณฑ์ที่อนุมัติและตรงกับสินค้า');
-    const config=JSON.parse(criteria.config_json),{form,evaluation}=cleanQualityForm(body.form||{},config,{complete:action==='submit'}),status=action==='submit'?'SUBMITTED':'DRAFT';
+    const config=JSON.parse(criteria.config_json),status=action==='submit'?'SUBMITTED':'DRAFT';
+    const changes=cleanQualityFileChanges(body.attachment_changes),active=files.filter(f=>!f.removed_at);
+    if(changes.remove.some(fileId=>!active.some(f=>f.file_id===fileId)))throw fail('ไฟล์ที่ขอนำออกไม่อยู่ในใบทวนสอบนี้หรือถูกนำออกแล้ว',409);
+    const retained=active.filter(f=>!changes.remove.includes(f.file_id)),revision=(record?.revision||0)+1;
+    if(retained.length+changes.add.length>QUALITY_FILE_COUNT)throw fail('แนบไฟล์ได้ไม่เกิน 5 ไฟล์ต่อใบทวนสอบ');
+    const {form,evaluation}=cleanQualityForm(body.form||{},config,{complete:action==='submit',hasEvidenceFiles:retained.length+changes.add.length>0});
+    const added=changes.add.map(f=>({...f,shipment_id:id,uploaded_revision:revision,uploaded_by:user.username,uploaded_at:stamp}));
+    form.evidence_files=[...retained,...added].map(f=>f.file_id);
     if(form.kind==='SAME_LOT_SHIPMENT'&&!await env.DB.prepare("SELECT 1 ok FROM quality_shipments WHERE item_id=? AND lot=? AND shipment_id<>? AND state='RELEASED' LIMIT 1").bind(shipment.item_id,shipment.lot,id).first())throw fail('ยังไม่มีการจัดส่ง Lot นี้ที่ปล่อยใช้แล้ว ต้องทวนสอบเป็นล็อตใหม่');
     if(action==='submit'&&shipment.expiry_date<qualityToday())throw fail('ไม่สามารถส่งอนุมัติสินค้าหมดอายุ');
     statements.push(env.DB.prepare(`INSERT INTO lot_verifications(shipment_id,criteria_id,criteria_json,form_json,evaluation_json,status,revision,updated_by,updated_at,submitted_by,submitted_at) VALUES(?,?,?,?,?,?,1,?,?,?,?) ON CONFLICT(shipment_id) DO UPDATE SET criteria_id=excluded.criteria_id,criteria_json=excluded.criteria_json,form_json=excluded.form_json,evaluation_json=excluded.evaluation_json,status=excluded.status,revision=lot_verifications.revision+1,updated_by=excluded.updated_by,updated_at=excluded.updated_at,submitted_by=excluded.submitted_by,submitted_at=excluded.submitted_at,review_reason=''`).bind(id,criteria.criteria_id,criteria.config_json,JSON.stringify(form),JSON.stringify(evaluation),status,user.username,stamp,action==='submit'?user.username:'',action==='submit'?stamp:null));
     statements.push(env.DB.prepare('UPDATE quality_shipments SET state=?,revision=revision+1,updated_at=? WHERE shipment_id=?').bind(action==='submit'?'PENDING_VERIFICATION':'QUARANTINE',stamp,id));
-    details={before:publicRecord(record,true),after:{status,criteria_id:criteria.criteria_id,criteria:config,form,evaluation}};
+    for(const fileId of changes.remove)statements.push(env.DB.prepare('UPDATE lot_verification_files SET removed_revision=?,removed_by=?,removed_at=? WHERE file_id=? AND shipment_id=? AND removed_at IS NULL').bind(revision,user.username,stamp,fileId,id));
+    for(const file of added)statements.push(env.DB.prepare('INSERT INTO lot_verification_files(file_id,shipment_id,file_name,file_type,file_base64,byte_size,uploaded_revision,uploaded_by,uploaded_at) VALUES(?,?,?,?,?,?,?,?,?)').bind(file.file_id,id,file.file_name,file.file_type,file.file_base64,file.byte_size,revision,user.username,stamp));
+    details={before:publicRecord(record,true),after:{status,criteria_id:criteria.criteria_id,criteria:config,form,evaluation},files:{before:active.map(qualityFileMetadata),after:[...retained,...added].map(qualityFileMetadata),removed:changes.remove}};
    }else{
     const reason=qualityText(body.reason,'เหตุผลการทบทวน/ตัดสิน',2000,true);if(reason.length<3)throw fail('เหตุผลต้องไม่น้อยกว่า 3 ตัวอักษร');
     if(action==='hold'){
@@ -137,7 +157,7 @@ export async function qualityApi(request,env,user,readBody){
     }else{
      if(!record||record.status!=='SUBMITTED'||shipment.state!=='PENDING_VERIFICATION')throw fail('ต้องส่งทวนสอบก่อนให้ผู้อนุมัติพิจารณา',409);
      if(record.submitted_by===user.username)throw fail('ผู้ส่งทวนสอบและผู้อนุมัติต้องเป็นคนละบัญชี',403);
-     const config=JSON.parse(record.criteria_json),{evaluation}=cleanQualityForm(JSON.parse(record.form_json),config,{complete:true});
+     const config=JSON.parse(record.criteria_json),{evaluation}=cleanQualityForm(JSON.parse(record.form_json),config,{complete:true,hasEvidenceFiles:files.some(file=>!file.removed_at)});
      if(action==='release'){
       if(body.acceptance_confirmed!==true)throw fail('กรุณายืนยันการทบทวนสภาพรับเข้า IFU เกณฑ์และหลักฐานครบก่อนปล่อยใช้');
       if(!evaluation.passed)throw fail('ผลทวนสอบไม่ผ่านเกณฑ์ ไม่สามารถอนุมัติปล่อยใช้',409);

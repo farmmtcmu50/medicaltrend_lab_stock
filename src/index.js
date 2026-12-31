@@ -1,4 +1,4 @@
-import {qualityApi,qualityEnabled,qualityPermissions,qualityIssueGuards,usableUnitSql,qualityEnvironment} from './quality.js';
+import {qualityApi,qualityEnabled,qualityEnforced,qualityPermissions,qualityIssueGuards,usableUnitSql,qualityEnvironment} from './quality.js';
 import {inventoryReport} from './inventory-report.js';
 import {shelfLifeReport} from './shelf-life.js';
 import { supplierReviewApi, supplierReviewFile } from './supplier-reviews.js';
@@ -93,7 +93,7 @@ async function api(request, env) {
   if(method==='GET'&&path==='/reports/back-orders')return json(await backOrders(env,user,url.searchParams),200,{'cache-control':'no-store'});
   const flow = workflows(env,user);
   if(path==='/quality/sample'&&method==='POST')return json(await flow.consume({...await readBody(request),kind:'VERIFY_SAMPLE'}));
-  if(path.startsWith('/quality/'))return json(await qualityApi(request,env,user,readBody));
+  if(path.startsWith('/quality/')){const result=await qualityApi(request,env,user,readBody);return result instanceof Response?result:json(result);}
   if (method === "GET" && path === "/operations/status") return json(await flow.status(request));
   if (method === "GET" && /^\/operations\/[^/]+\/units$/.test(path)) return json(await flow.details(path.split('/')[2]));
   if (method === "GET" && path === "/operations") return json(await flow.history(request));
@@ -108,7 +108,7 @@ async function api(request, env) {
   if (method === "GET" && path === "/stock-counts/lots") return json(await flow.lots(url.searchParams.get('item_id')||''));
   if (method === "POST" && path === "/stock-counts") return json(await flow.createCount(await readBody(request)));
   if (method === "POST" && /^\/stock-counts\/[^/]+\/approve$/.test(path)) return json(await flow.approveCount(await readBody(request),path.split('/')[2]));
-  if (method === "GET" && path === "/me") return json({ ok: true, user: publicUser(user), features: {iso_receipt_capture:env.ISO_RECEIPT_CAPTURE==='1'||qualityEnabled(env),iso_quality:qualityEnabled(env)},quality_permissions:await qualityPermissions(env,user), auth: env.ACCESS_EMAIL ? "access" : "password" });
+  if (method === "GET" && path === "/me") return json({ ok: true, user: publicUser(user), features: {iso_receipt_capture:env.ISO_RECEIPT_CAPTURE==='1'||qualityEnabled(env),iso_quality:qualityEnabled(env),iso_quality_enforced:qualityEnforced(env)},quality_permissions:await qualityPermissions(env,user), auth: env.ACCESS_EMAIL ? "access" : "password" });
   if (env.TENANT_ID && method === "PUT" && path === "/me/password") return changeOwnPassword(request, env, user);
   if(method==='PUT'&&path==='/dashboard/purchase-total'){
     if(user.role!=='admin')throw httpError('ต้องใช้สิทธิ์ผู้ดูแล',403);
@@ -429,7 +429,7 @@ async function availableStock(request, env) {
      ORDER BY expiry_date, reagent_name
      LIMIT 500`
   ).bind(q, q, q, q, q, q, q, q).all();
-  if(qualityEnabled(env)){
+  if(qualityEnforced(env)){
     const codes=JSON.stringify((units.results||[]).map(row=>row.barcode));
     const {results}=await env.DB.prepare(`SELECT COALESCE(NULLIF(s.parent_barcode,''),s.barcode) code,SUM(CASE WHEN ${usableUnitSql('s')} THEN 1 ELSE 0 END) usable FROM stock_units s WHERE s.status='IN_STOCK' AND (s.barcode IN (SELECT value FROM json_each(?)) OR s.parent_barcode IN (SELECT value FROM json_each(?))) GROUP BY COALESCE(NULLIF(s.parent_barcode,''),s.barcode)`).bind(codes,codes).all();
     const usable=new Map(results.map(row=>[row.code,Number(row.usable)]));
@@ -455,7 +455,7 @@ async function consumePreview(request, env, user) {
   const barcode = String(body.barcode || "").trim();
   if (!barcode) throw httpError("กรุณาระบุ QR code");
   const target = await findStockTarget(env, barcode);
-  if(qualityEnabled(env)&&body.kind!=='DISPOSE'){
+  if(qualityEnforced(env)&&body.kind!=='DISPOSE'){
    const count=target.is_package?int(body.package_quantity,target.quantity_sub):1;
    const units=target.is_package?(await env.DB.prepare("SELECT * FROM stock_units WHERE parent_barcode=? AND status='IN_STOCK' ORDER BY expiry_date,received_at,barcode LIMIT ?").bind(target.barcode,count).all()).results:[target];
    await qualityIssueGuards(env,user,units,{sampling:false,guard:()=>null,id:'preview'});
@@ -735,7 +735,7 @@ async function findStockTarget(env, barcode) {
 async function fefoWarnings(env, target, qty) {
   const older = await env.DB.prepare(
     `SELECT barcode, lot, expiry_date FROM stock_units
-     WHERE item_id = ? AND status = 'IN_STOCK' AND expiry_date < ? ${qualityEnabled(env)?'AND '+usableUnitSql('stock_units'):''}
+     WHERE item_id = ? AND status = 'IN_STOCK' AND expiry_date < ? ${qualityEnforced(env)?'AND '+usableUnitSql('stock_units'):''}
      ORDER BY expiry_date, received_at LIMIT 10`
   ).bind(target.item_id, target.expiry_date).all();
   return (older.results || []).map((row) => `มี Lot ${row.lot} Exp ${row.expiry_date} ควรถูกใช้ก่อน QR นี้`);
@@ -935,12 +935,13 @@ async function backup(env, user) {
 async function restore(request, env, admin) {
   const body = await readBody(request);
   validateBackup(body);
+  if(Number(body.version||0)<7&&await env.DB.prepare('SELECT 1 present FROM lot_verification_files LIMIT 1').first())throw httpError('มีหลักฐานใบทวนสอบแล้ว ต้องใช้ Backup รุ่น 7 ขึ้นไปเพื่อรักษาไฟล์หลักฐาน',400);
   if(qualityEnabled(env)&&Number(body.version||0)<6)throw httpError("ระบบคุณภาพต้อง Restore Backup รุ่น 6 ขึ้นไป เพื่อป้องกันหลักฐานการปล่อยใช้สูญหาย",400);
   // Restore replaces the users table; refuse a backup that would lock the restoring admin out of Access.
   if (env.ACCESS_EMAIL && !(body.tables.users || []).some((u) => Number(u.is_active) === 1 && u.role === "admin" && String(u.email || "").trim().toLowerCase() === env.ACCESS_EMAIL)) {
     throw httpError(`ไฟล์ backup ไม่มี admin ที่ใช้อีเมล ${env.ACCESS_EMAIL} การ restore จะทำให้เข้าระบบไม่ได้`, 400);
   }
-  if(qualityEnabled(env)){body.tables.settings=(body.tables.settings||[]).filter(row=>row.key!=='iso_quality_enforced');body.tables.settings.push({key:'iso_quality_enforced',value:'1',updated_at:now()});}
+  if(qualityEnabled(env)){body.tables.settings=(body.tables.settings||[]).filter(row=>row.key!=='iso_quality_enforced');body.tables.settings.push({key:'iso_quality_enforced',value:qualityEnforced(env)?'1':'0',updated_at:now()});}
   const safety = body.return_safety_backup===false ? null : await snapshot(env);
   await replaceTables(env, body.tables);
   await logAudit(env, admin.username, "RESTORE_DATABASE", "database", "json", "SUCCESS", { safety_backup_created_in_browser: true });
@@ -951,7 +952,7 @@ async function clearDatabase(request, env, admin) {
   const body = await readBody(request);
   if (String(body.password || "") !== CLEAR_PASSWORD) throw httpError("password สำหรับลบข้อมูลไม่ถูกต้อง", 403);
   await env.DB.batch([
-    ...["lot_verifications","quality_units","quality_shipments","quality_criteria","quality_permissions"].map(table=>env.DB.prepare(`DELETE FROM ${table}`)),
+    ...["lot_verification_files","lot_verifications","quality_units","quality_shipments","quality_criteria","quality_permissions"].map(table=>env.DB.prepare(`DELETE FROM ${table}`)),
     env.DB.prepare("DELETE FROM pr_purchase_orders"),
     env.DB.prepare("DELETE FROM analytics_purchase_totals"),
     env.DB.prepare("DELETE FROM pr_delivery_terms"),
@@ -993,7 +994,7 @@ async function replaceTables(env, tables) {
     tables.machines=[...names.values()].map(name=>({machine_id:crypto.randomUUID(),name,is_active:1,created_at:now(),updated_at:now()}));
   }
   const inserts=await restoreInserts(env,tables);
-  const stmts = ["lot_verifications","quality_units","quality_shipments","quality_criteria","quality_permissions","supplier_review_files","supplier_reviews","pr_purchase_orders","item_imports","pr_split_requests","analytics_purchase_totals","pr_delivery_terms","stock_operation_units","stock_counts","stock_operations","workflow_guards","audit_logs","purchase_requisition_items","purchase_requisitions","movements","stock_units","package_barcodes","items","suppliers","machines","settings","users"].map(table=>env.DB.prepare(`DELETE FROM ${table}`));
+  const stmts = ["lot_verification_files","lot_verifications","quality_units","quality_shipments","quality_criteria","quality_permissions","supplier_review_files","supplier_reviews","pr_purchase_orders","item_imports","pr_split_requests","analytics_purchase_totals","pr_delivery_terms","stock_operation_units","stock_counts","stock_operations","workflow_guards","audit_logs","purchase_requisition_items","purchase_requisitions","movements","stock_units","package_barcodes","items","suppliers","machines","settings","users"].map(table=>env.DB.prepare(`DELETE FROM ${table}`));
   stmts.push(...inserts);
   await env.DB.batch(stmts);
 }

@@ -1,6 +1,8 @@
 # Stock–ISO implementation report
 
-Version: 0.3 · Updated: 2026-12-30 UTC
+Version: 0.4 · Updated: 2026-12-30 UTC
+
+Latest increment: PDF/image evidence, preserved file history and backup v7. Owner authorized production deployment and explicitly selected PREPARATION mode: show quality menus/files but defer new ordinary-issue restrictions until the lab head confirms a continuity plan. The v0.3 report is preserved in [IMPLEMENTATION_v0.3.md](docs/stock-iso/IMPLEMENTATION_v0.3.md).
 
 Latest: shipment-scoped verification, explicit technical authority and atomic release/use restrictions implemented for Test Hospital only. Production unchanged. Full details and limitations are in the v0.3 section below; v0.2 is preserved in [IMPLEMENTATION_v0.2.md](docs/stock-iso/IMPLEMENTATION_v0.2.md).
 
@@ -253,3 +255,60 @@ No messages were sent to an ISO Agent or other person. Owner can transfer this r
 - Live staging asset /quality.js returned 200 with current module; unauthenticated /api/quality/shipments and /api/quality/criteria returned 401. Authenticated staging user UAT has not been performed and remains pending.
 - Final full synthetic suite: 117/117 passed. Subsequent report-button/scanner UI verification: 32/32 passed. Dry-run bundle succeeded. Source syntax and diff whitespace checks passed.
 - Package quality checks use one indexed set predicate for selected QR membership, repeated inside the atomic write, rather than a remote read per unit. This is an implementation property, not a claimed production latency benchmark.
+
+
+## v0.4 — Evidence files and owner-authorized production preparation rollout
+
+Source parent: `1151e8e`; final revision identified by this report's commit. Owner requested PDF/image evidence and explicitly authorized production deployment. When asked about legacy Stock continuity, owner selected **open menu/files first; wait for lab-head plan before enabling issue restrictions**. This supersedes v0.3's test-only deployment restriction for this release; it does not authorize automatic clinical roles, invented criteria or retrospective release.
+
+### Implementation and requirement delta
+
+- STK-005 / FM-LAB-10-01: attach up to 5 active PDF/PNG/JPG/WebP files per verification, <=1 MiB each; text and https links still supported. Files alone can satisfy the evidence-presence requirement, but QC/results and independent review remain mandatory for a release decision.
+- STK-012: Admin and explicitly authorized quality verifier/releaser can read file metadata/download bytes. Ordinary Staff receives neither filenames/IDs nor links and direct file GET is rejected. Authority is rechecked at each download, including after revocation; tenant DB isolation preserved.
+- STK-013: draft-owned file adds/removals share the verification's CAS revision and atomic D1 transaction. Submitted/final records cannot mutate files. Removed files are retained with removed revision/actor/time and available in technical history, not silently deleted. Draft audit stores file IDs/metadata and form manifest, never base64 content.
+- STK-014: backup v7 includes `lot_verification_files` as business table 26; includes retained removed files. Restore ordering deletes files before verification parents, and inserts after parents. Earlier version backups cannot replace a database that already contains Lot evidence; v7 must include the file table. Quality-enabled restore preserves the current deployment enforcement mode instead of importing activation from a backup.
+- STK-002/003: enforcement capability remains tested but **production activation deferred by explicit owner choice**. Test Hospital continues enforced mode. Production preparation mode does not add new ordinary issue checks or change prior FEFO/Stock behavior; stored quality decisions are not equivalent to a globally enforced issue gate. No ISO conformity claim.
+
+Source evidence: migration 0026_lot_verification_files.sql, src/quality-files.js, src/quality.js, src/quality-rules.js, src/workflows.js, src/index.js, src/backup.js, public/quality.js, public/index.html and tests/quality-files.test.mjs / quality.test.mjs / procurement-backup.test.mjs.
+
+### File contract
+
+PUT /api/quality/shipments/:id save/submit optionally accepts `attachment_changes:{add:[{name,type,base64}],remove:[file_id]}`. Server validates canonical base64, byte length, allowed extension/MIME and magic bytes; rejects executable/HTML/SVG disguises. This is format checking, not malware scanning or an assertion that uploaded clinical content is correct. Text references, external evidence links and original paper worksheets remain the lab's responsibility; UI prohibits identifying patient data.
+
+GET verification returns active attachments and retained attachment_history only for technical/Admin readers, metadata only. `form.evidence_files` freezes the active file ID manifest with the form. GET /api/quality/files/:id requires current read authority and returns an attachment with encoded UTF-8 filename, private no-store caching, nosniff and sandbox CSP. No public object-storage URL or sharing permission is created.
+
+File selection/upload uses FileReader in the real browser; no base64 in HTML/print or API list responses. Print lists associated filenames and IDs. Evidence is read/downloaded separately; attached PDF pages are not merged into the printed verification form.
+
+### Preparation versus enforced mode
+
+- `ISO_QUALITY_WORKFLOW=1`: show capture/verification/files and explicit technical role management.
+- `ISO_QUALITY_ENFORCE=0`: PREPARATION, per owner's production choice. UI clearly states no new issue restriction yet. Existing Stock remains usable under the prior workflow without fabricated release records; no historical verification or quantity rewrite occurs.
+- `ISO_QUALITY_ENFORCE=1`: apply ordinary issue and released-only FEFO guards. Test Hospital uses this mode; production does not.
+- Existing sticky `settings.iso_quality_enforced=1` still overrides an attempted config downgrade. Production had no active enforcement; activation remains 0. Restore preserves current mode in both directions, so a staging backup cannot silently activate production enforcement and a preparation backup cannot downgrade an already enforced system.
+- Enabling production enforcement later requires the lab head's continuity plan, actual delegated roles/approved item criteria, UAT acceptance and explicit authorized activation. This task does not perform it.
+
+### Validation and evidence
+
+2026-12-30, local synthetic actual-Worker/D1 entry-point tests: **124 passed, 0 failed, 0 skipped**, `TMPDIR=/private/tmp node --test tests/*.test.mjs` (temporary log /private/tmp/lot-files-release.log). Real headless Chrome file picker/FileReader, submission, authorized download, final lock, mobile and Staff privacy tested. No real clinical evidence, user accounts or releases were manufactured for tests.
+
+| ID | Requirements | Expected / actual | Result |
+|---|---|---|---|
+| VAL-026 | STK-005,013 | Valid PDF/PNG/JPG/WebP accepted; invalid signature/extension/base64, oversized or >5 active files rejected with no revision change / matched | PASS quality-files.test.mjs and API file case |
+| VAL-027 | STK-012 | Admin/delegated technical users download; ordinary/revoked Staff denied, filenames absent from Staff details / matched | PASS quality.test.mjs file cases |
+| VAL-028 | STK-005,013 | Draft removal retains original bytes/history; submission/final state locks; concurrent saves commit one file set / matched | PASS quality.test.mjs file cases |
+| VAL-029 | STK-014 | V7 restore retains active and removed evidence bytes; downgrade restore rejected once evidence exists; missing v7 file table rejected / matched | PASS API backup and procurement-backup cases |
+| VAL-030 | STK-002,003 | Preparation mode creates no automatic release and preserves previous ordinary issue behavior; strict mode still blocks same material / matched | PASS preparation API case |
+| VAL-031 | STK-014 | Importing a strict-mode backup into preparation does not activate enforcement; existing strict state stays sticky / matched | PASS preparation restore and existing sticky cases |
+| VAL-032 | STK-005,012 | Real file selection/upload with file-only evidence; authorized download; upload/remove absent after final approval; ordinary Staff has no file panel or names; desktop/mobile fit / matched | PASS synthetic browser fixture, [evidence](docs/stock-iso/evidence/quality-files-review.png) |
+
+Clinical content accuracy and document-control signatures are not proven by these tests. Actual lab-head UAT acceptance remains pending. Production in preparation mode is not a declaration of ISO compliance.
+
+### Deployment safety / outcome
+
+Before schema changes, production and Test Hospital SQL backups were exported to a restricted ignored private directory and each restored to isolated in-memory SQLite with quick_check=ok. Private Stock/QR/package baselines captured. No backup contents, signed URLs, credentials, real operational rows or full ISO documents are committed.
+
+Production requires migrations 0025 and 0026; Test Hospital already had 0025 and requires 0026 only. Apply these exact additive SQL files, not all pending historical ledger entries. Production rollout records PREPARATION with enforcement=0 and a system deployment audit; no technical role grants or clinical release. Stock/QR/quantity source tables are not updated by these migrations.
+
+Final deployment versions, pre/post comparison and smoke outcome are appended below after completion. No messages to other people or permission changes on external folders were made.
+
+Rollback must preserve evidence, approved records and enforcement mode. Do not delete retained files or use pre-v7 backup once evidence exists. For preparation rollout, current guarded code may keep the menu disabled while data is retained. A future enforced deployment must not roll back to an old unrestricted Worker; use a forward fix or halt issue. Full database restore is a separate recovery operation, not a safe way to undo application code after new transactions.

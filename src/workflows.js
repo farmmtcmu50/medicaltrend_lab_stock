@@ -1,4 +1,4 @@
-import {qualityEnabled,qualityIssueGuards} from './quality.js';
+import {qualityEnabled,qualityEnforced,qualityIssueGuards} from './quality.js';
 import {receiptInspection,publicShipment} from './receipt-inspection.js';
 import {receiptShelfLife} from './shelf-life.js';
 import { receiptStageSql } from './procurement.js';
@@ -184,7 +184,7 @@ export function stockWorkflow(env,user,helpers){
    const qty=target.is_package?integer(body.package_quantity??target.quantity_sub,'จำนวนตัด'):1;
    const warnings=await helpers.fefoWarnings(env,target,qty);
    if(kind==='CONSUME'&&warnings.length&&!body.confirm_fefo)throw fail('พบ Lot ที่ควรใช้ก่อน กรุณาตรวจ FEFO และยืนยันใหม่',409);
-   if(qualityEnabled(env)&&kind==='CONSUME'&&warnings.length&&why.trim().length<3)throw fail('กรุณาระบุเหตุผล FEFO override อย่างน้อย 3 ตัวอักษร');
+   if(qualityEnforced(env)&&kind==='CONSUME'&&warnings.length&&why.trim().length<3)throw fail('กรุณาระบุเหตุผล FEFO override อย่างน้อย 3 ตัวอักษร');
    const units=target.is_package?(await query(`SELECT * FROM stock_units WHERE parent_barcode=? AND status='IN_STOCK' ORDER BY expiry_date,received_at,barcode LIMIT ?`,target.barcode,qty).all()).results:[await query('SELECT * FROM stock_units WHERE barcode=?',target.barcode).first()];
    if(units.length!==qty)throw fail('จำนวนคงเหลือไม่พอ',409);
    const status=kind==='DISPOSE'?'DISPOSED':'USED';
