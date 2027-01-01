@@ -7,6 +7,26 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
+  <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="0" height="0">
+    <symbol id="icon-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.3"/><rect x="14" y="3" width="7" height="7" rx="1.3"/><rect x="3" y="14" width="7" height="7" rx="1.3"/><rect x="14" y="14" width="7" height="7" rx="1.3"/></symbol>
+    <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="icon-panel" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="M9 4v16"/></symbol>
+    <symbol id="icon-box" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5"/></symbol>
+    <symbol id="icon-check" viewBox="0 0 24 24"><path d="M12 2 3.5 6v6c0 5 4.5 8 8.5 10 4-2 8.5-5 8.5-10V6zM8 12l3 3 5-6"/></symbol>
+    <symbol id="icon-scan" viewBox="0 0 24 24"><path d="M3 9V5q0-2 2-2h4m6 0h4q2 0 2 2v4m0 6v4q0 2-2 2h-4m-6 0H5q-2 0-2-2v-4M4 12h16"/></symbol>
+    <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20 5v5h-5M4 19v-5h5M20 10a8 8 0 0 0-14-3M4 14a8 8 0 0 0 14 3"/></symbol>
+    <symbol id="icon-export" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></symbol>
+    <symbol id="icon-logout" viewBox="0 0 24 24"><path d="M10 3H5q-2 0-2 2v14q0 2 2 2h5M9 12h12m-5-5 5 5-5 5"/></symbol>
+    <symbol id="icon-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol>
+    <symbol id="icon-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 10h18M10 13l4 5m0-5-4 5"/></symbol>
+    <symbol id="icon-alert" viewBox="0 0 24 24"><path d="M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3zM12 9v4m0 4v-.2"/></symbol>
+    <symbol id="icon-cart" viewBox="0 0 24 24"><path d="M2 4h3l3 13h11l2-9H6M9 20v.5m9-.5v.5M13 6V1m-2 3 2 2 2-2"/></symbol>
+    <symbol id="icon-coins" viewBox="0 0 24 24"><ellipse cx="9" cy="6" rx="6.5" ry="3"/><path d="M2.5 6v10c0 1.5 3 3 6 3M2.5 11c0 1.5 3 3 6 3M15.5 6v2"/><circle cx="16" cy="16" r="5.5"/></symbol>
+    <symbol id="icon-truck" viewBox="0 0 24 24"><path d="M5 18H2V5h12v13H9m5-10h4l4 5v5h-2m-4 0h-2"/><circle cx="7" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></symbol>
+    <symbol id="icon-right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  </svg>
   <main id="loginView" class="login-shell hidden">
     <section class="login-panel">
       <div class="login-brand">
@@ -18,9 +38,9 @@
         </div>
       </div>
       <form id="loginForm" class="stack">
-        <label>Username<input name="username" autocomplete="username" value="admin" required></label>
+        <label>ชื่อผู้ใช้<input name="username" autocomplete="username" value="admin" required></label>
         <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
-        <button class="primary">Login</button>
+        <button class="primary">เข้าสู่ระบบ</button>
         <p id="loginError" class="login-error hidden" role="alert"></p>
       </form>
       <a id="accessLogout" class="primary hidden" href="/cdn-cgi/access/logout">ออกจากระบบและเข้าด้วยอีเมลอื่น</a>
@@ -28,37 +48,40 @@
   </main>
 
   <main id="appView" class="app hidden">
-    <aside class="sidebar">
+    <aside class="sidebar" id="mainSidebar">
       <div class="brand">
         <span class="brand-mark"><img class="brand-logo" src="/logo-medical-trend.png" alt="Medical Trend"></span>
         <div>
           <strong class="lab-name">Medical Trend</strong>
           <em>Lab Stock</em>
-          <small id="userLabel"></small>
+          <small id="mobileUser"></small>
         </div>
       </div>
+      <button class="mobile-search" data-menu-search type="button" aria-label="ค้นหาเมนู"><svg class="ui-icon" aria-hidden="true"><use href="#icon-search"/></svg></button>
       <button id="mobileMenuBtn" class="mobile-menu-toggle" type="button" aria-expanded="false" aria-controls="sidebarMenu"><span aria-hidden="true">☰</span> เมนู</button>
       <div id="sidebarMenu" class="sidebar-menu">
       <nav aria-label="เมนูหลัก">
-        <button class="nav active" data-tab="dashboard"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13.5 9.2 8l3.7 3.6L20 4.5"/><path d="M4 19.5h16"/><path d="M5.5 16.5V19"/><path d="M10 13v6"/><path d="M14.5 15v4"/><path d="M19 10.5V19"/></svg></span>Dashboard</button>
+        <button class="nav active" data-tab="dashboard" aria-current="page"><span class="nav-icon"><svg class="ui-icon" aria-hidden="true"><use href="#icon-grid"/></svg></span>ภาพรวมคลัง</button>
+        <span class="nav-caption">งานคลังสินค้า</span>
         <button class="nav" data-tab="receive"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5z"/><path d="M12 12v8.5"/><path d="m4.5 8 7.5 4 7.5-4"/><path d="M12 3v5.5"/><path d="m9.5 6 2.5 2.5L14.5 6"/></svg></span>รับเข้าคลัง</button>
-        <button class="nav" data-tab="quality" data-quality-only hidden><span class="nav-icon" aria-hidden="true">&#10003;</span>&#3607;&#3623;&#3609;&#3626;&#3629;&#3610; / &#3611;&#3621;&#3656;&#3629;&#3618;&#3651;&#3594;&#3657; Lot</button>
+        <button class="nav" data-tab="consume"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4"/><path d="M14 5h4"/><path d="M6 19h4"/><path d="M14 19h4"/><path d="M5 6v4"/><path d="M19 6v4"/><path d="M5 14v4"/><path d="M19 14v4"/><path d="M8 12h8"/><path d="m13.5 9.5 2.5 2.5-2.5 2.5"/></svg></span>ตัดสต๊อก</button>
+        <button class="nav" data-tab="quality" data-quality-only hidden><span class="nav-icon"><svg class="ui-icon" aria-hidden="true"><use href="#icon-check"/></svg></span>ทวนสอบ / ปล่อยใช้ Lot</button>
         <button class="nav" data-tab="reprint"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7V4h10v3"/><path d="M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><path d="M7 14h10v7H7z"/><path d="M9 17h6"/></svg></span>พิมพ์ QR ซ้ำ</button>
-        <button class="nav" data-tab="consume"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4"/><path d="M14 5h4"/><path d="M6 19h4"/><path d="M14 19h4"/><path d="M5 6v4"/><path d="M19 6v4"/><path d="M5 14v4"/><path d="M19 14v4"/><path d="M8 12h8"/><path d="m13.5 9.5 2.5 2.5-2.5 2.5"/></svg></span>ตัด Stock</button>
-        <button class="nav" data-tab="operations"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.6 7"/><path d="M3 4v7h7"/><path d="M12 7v5l3 2"/></svg></span>ประวัติ / กลับรายการ</button>
+        <button class="nav" data-tab="operations"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.6 7"/><path d="M3 4v7h7"/><path d="M12 7v5l3 2"/></svg></span>ประวัติและกลับรายการ</button>
         <button class="nav" data-tab="counts"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H5v17h14V4h-4"/><path d="M9 3h6v4H9z"/><path d="m8 13 2 2 5-5"/><path d="M8 18h8"/></svg></span>ตรวจนับสต๊อก</button>
+        <span class="nav-caption">จัดซื้อและรายงาน</span>
         <div class="nav-group">
         <button class="nav" data-nav-toggle="reports" type="button" aria-expanded="false" aria-controls="nav-reports-children"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h9l3 3V20a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/><path d="M14.5 3.5V7H18"/><path d="M8 11h8"/><path d="M8 15h8"/><path d="M8 18h5"/></svg></span>รายงาน</button>
           <div class="nav-children" id="nav-reports-children" hidden><button class="nav nav-sub" data-tab="reports">รายงานการเคลื่อนไหว</button><button class="nav nav-sub admin-only" data-tab="executive">Executive Summary</button><button class="nav nav-sub" data-tab="back-orders">Back Order</button><button class="nav nav-sub" data-tab="shelf-life">Shelf life</button><button class="nav nav-sub" data-tab="inventory-report">สินค้าคงเหลือ</button></div>
         </div>
         <div class="nav-group">
-          <button class="nav nav-parent" data-nav-toggle="pr" type="button" aria-expanded="false" aria-controls="nav-pr-children"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h13l-1.4 7.2a2 2 0 0 1-2 1.6H9.2a2 2 0 0 1-2-1.6L5.8 4H3"/><path d="M9 20h.1"/><path d="M17 20h.1"/><path d="M10 11h6"/><path d="M13 8v6"/></svg></span>สร้างใบสั่งซื้อ</button>
+          <button class="nav nav-parent" data-nav-toggle="pr" type="button" aria-expanded="false" aria-controls="nav-pr-children"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h13l-1.4 7.2a2 2 0 0 1-2 1.6H9.2a2 2 0 0 1-2-1.6L5.8 4H3"/><path d="M9 20h.1"/><path d="M17 20h.1"/><path d="M10 11h6"/><path d="M13 8v6"/></svg></span>จัดซื้อ PR / PO</button>
           <div class="nav-children" aria-label="เมนูย่อยสร้างใบสั่งซื้อ" id="nav-pr-children" hidden>
             <button class="nav nav-sub" data-tab="pr">สร้างใบ PR</button>
             <button class="nav nav-sub" data-tab="pr-list">ใบ PR ในระบบ</button><button class="nav nav-sub" data-tab="pr-archive">Archive PR</button>
           </div>
         </div>
-        <div class="nav-group">
+        <div class="nav-group settings-nav">
         <button class="nav" data-nav-toggle="settings" type="button" aria-expanded="false" aria-controls="nav-settings-children"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z"/><path d="M19 12a7.3 7.3 0 0 0-.1-1.2l2-1.5-2-3.4-2.4 1a7 7 0 0 0-2.1-1.2L14 3h-4l-.4 2.7a7 7 0 0 0-2.1 1.2l-2.4-1-2 3.4 2 1.5A7.3 7.3 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.4-1a7 7 0 0 0 2.1 1.2L10 21h4l.4-2.7a7 7 0 0 0 2.1-1.2l2.4 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2Z"/></svg></span>ตั้งค่า</button>
           <div class="nav-children" id="nav-settings-children" hidden>
         <button class="nav nav-sub" data-tab="items">รายการสินค้า</button>
@@ -71,71 +94,113 @@
           </div>
         </div>
       </nav>
-      <button id="logoutBtn" class="ghost">Logout</button>
-      <p class="sidebar-copy">Copyright 2026 Medical Trend Company Limited All rights reserved</p>
+      <button id="logoutBtn" class="ghost"><svg class="ui-icon" aria-hidden="true"><use href="#icon-logout"/></svg> ออกจากระบบ</button>
+      <p class="sidebar-copy">© 2026 Medical Trend Co., Ltd.<br>All rights reserved</p>
       </div>
     </aside>
 
     <section class="content">
       <div id="toast" class="toast hidden"></div>
       <header class="workbar">
-        <div class="workbar-title">
-          <img class="brand-logo" src="/logo-medical-trend.png" alt="Medical Trend">
-          <div>
-          <p class="eyebrow">Stock Board</p>
-          <h1><span class="lab-name">Medical Trend</span> Lab Operations</h1>
-          </div>
+        <button id="sidebarToggle" type="button" aria-controls="mainSidebar" aria-expanded="true" aria-label="ซ่อนเมนูด้านข้าง" title="ซ่อนเมนูด้านข้าง"><svg class="ui-icon" aria-hidden="true"><use href="#icon-panel"/></svg></button>
+        <div class="workspace-path">
+          <button data-go="dashboard" type="button">Lab Stock</button>
+          <svg class="ui-icon" aria-hidden="true"><use href="#icon-right"/></svg><span id="currentPage">ภาพรวมคลัง</span>
         </div>
-        <div class="workbar-card">
-          <span>Workspace</span>
-          <strong>stock.medicaltrend.stream</strong>
-        </div>
+        <button class="menu-search" data-menu-search type="button"><svg class="ui-icon" aria-hidden="true"><use href="#icon-search"/></svg>ค้นหาเมนู<kbd id="menuShortcut">Ctrl K</kbd></button>
+        <div class="account"><span id="userAvatar" aria-hidden="true"></span><div><strong id="userLabel"></strong><small id="userRole"></small></div></div>
       </header>
+      <dialog id="menuDialog" aria-label="ค้นหาเมนู">
+        <div class="menu-query"><svg class="ui-icon" aria-hidden="true"><use href="#icon-search"/></svg><input id="menuQuery" type="search" autocomplete="off" placeholder="ค้นหาเมนู เช่น รับเข้า หรือ PR" aria-label="ค้นหาเมนู" autofocus>
+          <button type="button" id="closeMenuSearch" aria-label="ปิด"><svg class="ui-icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
+        </div>
+        <div id="menuMatches"></div>
+      </dialog>
 
       <section id="dashboard" class="tab active">
         <header class="page-head">
           <div>
-            <h2>Dashboard</h2>
-            <p class="muted">ภาพรวมคลังสินค้าตามสถานะล่าสุด</p>
+            <h2>ภาพรวมคลังสินค้า</h2>
+            <p id="dashboardUpdated" class="muted" role="status">กำลังโหลดข้อมูล…</p>
           </div>
-          <div class="toolbar">
-            <select id="dashboardPeriod" aria-label="ช่วงเวลาวิเคราะห์"><option value="day">วันนี้</option><option value="week">7 วันล่าสุด</option><option value="month" selected>เดือนนี้</option><option value="quarter">ไตรมาสนี้</option><option value="year">ปีนี้</option><option value="custom">กำหนดช่วงวัน</option></select>
-            <label id="dashboardStartLabel" hidden>ตั้งแต่<input id="dashboardStart" type="date"></label><label id="dashboardEndLabel" hidden>ถึง<input id="dashboardEnd" type="date"></label>
-            <input id="dashboardSearch" placeholder="ค้นหา Dashboard">
-            <select id="dashboardMachineFilter" aria-label="Filter เครื่องใน Dashboard">
-              <option value="">ทุกเครื่อง</option>
-            </select>
-            <button id="dashboardSearchBtn">ค้นหา</button>
-            <button id="refreshDashboardBtn">รีเฟรช</button><button id="setPurchaseTotalBtn" class="price-only">มูลค่าซื้อในงบประมาณ</button>
-            <a class="button admin-only" href="/api/export/excel">Export Excel</a>
+          <div class="page-actions">
+            <button id="refreshDashboardBtn" type="button" aria-label="รีเฟรชข้อมูล" title="รีเฟรชข้อมูล"><svg class="ui-icon" aria-hidden="true"><use href="#icon-refresh"/></svg></button>
+            <a class="button admin-only" href="/api/export/excel"><svg class="ui-icon" aria-hidden="true"><use href="#icon-export"/></svg>Excel</a>
+            <button type="button" data-go="receive"><svg class="ui-icon" aria-hidden="true"><use href="#icon-plus"/></svg>รับเข้าคลัง</button>
+            <button type="button" data-go="consume" class="primary"><svg class="ui-icon" aria-hidden="true"><use href="#icon-scan"/></svg>ตัดสต๊อก</button>
           </div>
         </header>
-        <div class="summary-grid">
-          <article class="summary-card amber dashboard-filter-card" role="button" tabindex="0" data-dashboard-filter="expiring"><span>รายการใกล้หมดอายุ</span><strong id="sumExpiringItems">0</strong></article>
-          <article class="summary-card red dashboard-filter-card" role="button" tabindex="0" data-dashboard-filter="expired"><span>รายการหมดอายุแล้ว</span><strong id="sumExpiredItems">0</strong></article>
-          <article class="summary-card red dashboard-filter-card" role="button" tabindex="0" data-dashboard-filter="critical"><span>รายการหมด Stock (Critical)</span><strong id="sumCriticalItems">0</strong></article>
-          <article class="summary-card amber dashboard-filter-card" role="button" tabindex="0" data-dashboard-filter="reorder"><span>รายการถึง Reordering Point</span><strong id="sumReorderItems">0</strong></article>
-          <article class="summary-card violet price-only dashboard-filter-card" role="button" tabindex="0" data-dashboard-filter="all"><span>มูลค่า Stock</span><strong id="sumValue">0.00</strong></article>
-          <article class="summary-card red price-only dashboard-filter-card" role="button" tabindex="0" data-dashboard-filter="aging"><span>Aging Inventory & Dead Stock</span><strong id="sumAgingValue">0.00</strong></article>
+        <div class="dashboard-tools" hidden>
+          <div class="dashboard-tabs" role="group" aria-label="เลือกข้อมูลในภาพรวม">
+            <button data-dashboard-view="stock" type="button"><svg class="ui-icon" aria-hidden="true"><use href="#icon-box"/></svg>สต๊อกปัจจุบัน</button>
+            <button data-dashboard-view="finance" type="button" class="price-only"><svg class="ui-icon" aria-hidden="true"><use href="#icon-coins"/></svg>มูลค่าและต้นทุน</button>
+            <button data-dashboard-view="delivery" type="button"><svg class="ui-icon" aria-hidden="true"><use href="#icon-truck"/></svg>การส่งมอบ</button>
+          </div>
+          <div class="dashboard-search">
+            <input id="dashboardSearch" type="search" aria-label="ค้นหาสินค้า เครื่อง หรือผู้ขาย" placeholder="สินค้า เครื่อง หรือผู้ขาย">
+            <select id="dashboardMachineFilter" aria-label="เลือกเครื่อง"><option value="">ทุกเครื่อง</option></select>
+            <button id="dashboardSearchBtn" type="button" aria-label="ค้นหา" title="ค้นหา"><svg class="ui-icon" aria-hidden="true"><use href="#icon-search"/></svg></button>
+          </div>
         </div>
-        <p id="analyticsPeriodNote" class="muted"></p>
+        <div id="analysisControls" class="toolbar" hidden>
+          <select id="dashboardPeriod" aria-label="ช่วงเวลาวิเคราะห์"><option value="day">วันนี้</option><option value="week">7 วันล่าสุด</option><option value="month" selected>เดือนนี้</option><option value="quarter">ไตรมาสนี้</option><option value="year">ปีนี้</option><option value="custom">กำหนดช่วงวัน</option></select>
+          <label id="dashboardStartLabel" hidden>ตั้งแต่<input id="dashboardStart" type="date"></label>
+          <label id="dashboardEndLabel" hidden>ถึง<input id="dashboardEnd" type="date"></label>
+          <p id="analyticsPeriodNote" class="muted"></p>
+          <button id="setPurchaseTotalBtn" class="price-only">มูลค่าซื้อในงบประมาณ</button>
+        </div>
+        <div class="dashboard-tiles" id="stockTiles" hidden>
+          <button type="button" class="dashboard-filter-card" data-dashboard-filter="critical" aria-haspopup="dialog">
+            <span class="tile-icon"><svg class="ui-icon" aria-hidden="true"><use href="#icon-alert"/></svg></span>
+            <span class="tile-caption">หมดสต๊อก</span><svg class="ui-icon" aria-hidden="true"><use href="#icon-right"/></svg>
+            <span class="tile-amount"><strong id="sumCriticalItems">–</strong> รายการ<small id="rateCritical"></small></span>
+          </button>
+          <button type="button" class="dashboard-filter-card" data-dashboard-filter="reorder" aria-haspopup="dialog">
+            <span class="tile-icon"><svg class="ui-icon" aria-hidden="true"><use href="#icon-cart"/></svg></span>
+            <span class="tile-caption">ถึงจุดสั่งซื้อ <small>รวมสินค้าหมดสต๊อก</small></span><svg class="ui-icon" aria-hidden="true"><use href="#icon-right"/></svg>
+            <span class="tile-amount"><strong id="sumReorderItems">–</strong> รายการ<small id="rateReorder"></small></span>
+          </button>
+          <button type="button" class="dashboard-filter-card" data-dashboard-filter="expiring" aria-haspopup="dialog">
+            <span class="tile-icon"><svg class="ui-icon" aria-hidden="true"><use href="#icon-clock"/></svg></span>
+            <span class="tile-caption">ใกล้หมดอายุ</span><svg class="ui-icon" aria-hidden="true"><use href="#icon-right"/></svg>
+            <span class="tile-amount"><strong id="sumExpiringItems">–</strong> รายการ<small id="rateExpiring"></small></span>
+          </button>
+          <button type="button" class="dashboard-filter-card" data-dashboard-filter="expired" aria-haspopup="dialog">
+            <span class="tile-icon"><svg class="ui-icon" aria-hidden="true"><use href="#icon-calendar"/></svg></span>
+            <span class="tile-caption">หมดอายุแล้ว</span><svg class="ui-icon" aria-hidden="true"><use href="#icon-right"/></svg>
+            <span class="tile-amount"><strong id="sumExpiredItems">–</strong> รายการ<small id="rateExpired"></small></span>
+          </button>
+        </div>
+        <div class="dashboard-tiles" id="financeTiles" hidden>
+          <button type="button" class="dashboard-filter-card price-only" data-dashboard-filter="all" aria-haspopup="dialog">
+            <span class="tile-icon"><svg class="ui-icon" aria-hidden="true"><use href="#icon-coins"/></svg></span>
+            <span class="tile-caption">มูลค่าสต๊อกปัจจุบัน</span><svg class="ui-icon" aria-hidden="true"><use href="#icon-right"/></svg>
+            <span class="tile-amount"><strong id="sumValue">–</strong> บาท</span>
+          </button>
+          <button type="button" class="dashboard-filter-card price-only" data-dashboard-filter="aging" aria-haspopup="dialog">
+            <span class="tile-icon"><svg class="ui-icon" aria-hidden="true"><use href="#icon-clock"/></svg></span>
+            <span class="tile-caption">มูลค่ากลุ่มใกล้หมดอายุและหมดอายุ</span><svg class="ui-icon" aria-hidden="true"><use href="#icon-right"/></svg>
+            <span class="tile-amount"><strong id="sumAgingValue">–</strong> บาท</span>
+          </button>
+        </div>
         <div id="dashboardCharts" class="analytics-grid"></div>
-        <p class="muted">คลิกกราฟหรือการ์ดเพื่อดูรายละเอียด • สถานะสต๊อกและอายุคงเหลือเป็นข้อมูลปัจจุบัน • มูลค่าประมาณจากราคาปัจจุบัน ไม่ใช่ต้นทุนแยกล็อต • ค่าเฉลี่ยคลังใช้ (ยอดต้นงวด + ปลายงวด) ÷ 2</p>
-        <dialog id="dashboardStockDialog" class="analytics-dialog"><form method="dialog"><button class="analytics-close">ปิด</button></form><h3>รายละเอียดคลังสินค้า</h3>        <details class="panel">
-          <summary>เลือก Column ที่ต้องการแสดง</summary>
+        <p id="financeNote" class="muted" hidden>มูลค่าเป็นค่าประมาณจากราคาปัจจุบัน ต้นทุนจริงแต่ละ Lot อาจต่างกัน · มูลค่าคลังเฉลี่ยคำนวณจากยอดต้นงวดและปลายงวด</p>
+        <dialog id="dashboardStockDialog" class="analytics-dialog" aria-labelledby="dashboardStockTitle"><form method="dialog"><button class="analytics-close">ปิด</button></form><h3 id="dashboardStockTitle">รายละเอียดคลังสินค้า</h3>
+        <details class="panel">
+          <summary>เลือกคอลัมน์ที่ต้องการแสดง</summary>
           <div id="dashboardColumns" class="check-grid"></div>
         </details>
         <div class="table-wrap">
-          <table id="dashboardTable" class="data-table sortable"></table>
+          <table id="dashboardTable" class="data-table sortable stack-on-phone"></table>
         </div>
 </dialog>
-        <dialog id="analyticsDetailsDialog" class="analytics-dialog"><form method="dialog"><button class="analytics-close">ปิด</button></form><h3 id="analyticsDetailsTitle"></h3><div class="table-wrap"><table id="analyticsDetailsTable"></table></div></dialog>
+        <dialog id="analyticsDetailsDialog" class="analytics-dialog" aria-labelledby="analyticsDetailsTitle"><form method="dialog"><button class="analytics-close">ปิด</button></form><h3 id="analyticsDetailsTitle"></h3><div class="table-wrap"><table id="analyticsDetailsTable" class="stack-on-phone"></table></div></dialog>
         <dialog id="purchaseTotalDialog" class="form-dialog"><form id="purchaseTotalForm" class="panel stack"><h3>มูลค่าการสั่งซื้อในงบประมาณ</h3><p id="purchaseTotalPeriod"></p><p class="muted">กรอกยอดซื้อรวมจริงจากบัญชีหรือทะเบียนงบประมาณสำหรับช่วงนี้ ทั้งคลังและทุกเครื่อง ยอดนี้เป็นฐาน Wastage Rate โดยไม่เปลี่ยนข้อมูลสต๊อก</p><label>มูลค่า (บาท)<input name="total_value" type="number" min="0" max="1000000000000" step="0.01" required></label><button class="primary">บันทึก</button><button id="closePurchaseTotal" type="button">ยกเลิก</button></form></dialog>
         <dialog id="deliveryTermsDialog" class="form-dialog"><form id="deliveryTermsForm" class="panel stack"><h3>วันที่จัดซื้อ / นัดส่ง</h3><input name="pr_id" type="hidden"><label>วันออก PO<input name="issued_date" type="date" required></label><label>วันนัดส่ง<input name="expected_date" type="date" required></label><button class="primary">บันทึก</button><button type="button" id="closeDeliveryTerms">ยกเลิก</button></form></dialog>
       </section>
 
-      <section id="machines" class="tab"><header class="page-head"><div><h2>ทะเบียนเครื่องตรวจวิเคราะห์</h2><p class="muted">ใช้ชื่อกลางเดียวกันสำหรับทุกรายการสินค้า</p></div><div class="toolbar"><input id="machineSearch" placeholder="ค้นหาชื่อเครื่อง"><button id="machineSearchBtn">ค้นหา</button><button id="newMachineBtn" class="primary admin-only">เพิ่มเครื่อง</button></div></header><div class="table-wrap"><table id="machinesTable"></table></div></section>
-      <section id="suppliers" class="tab"><header class="page-head"><div><h2>ทะเบียน Supplier</h2><p class="muted">สินค้าประจำ Supplier และสต๊อกแยกตามผู้ขายที่รับเข้า</p></div><div class="toolbar"><input id="supplierSearch" placeholder="ค้นหาชื่อ / ผู้ติดต่อ / โทรศัพท์"><button id="supplierSearchBtn">ค้นหา</button><button id="newSupplierBtn" class="primary admin-only">เพิ่ม Supplier</button></div></header><p class="panel">ข้อมูลเดิมที่ไม่มีผู้ขายอยู่ใน “ยังไม่ระบุ Supplier” กรุณาผูกผู้ขายจริงในรายการสินค้า • สต๊อกเดิมอ้างอิงผู้ขายจากข้อมูลสินค้า ณ วันย้ายข้อมูล ไม่ใช่หลักฐานการซื้อย้อนหลัง</p><div class="table-wrap"><table id="suppliersTable" class="data-table sortable"></table></div></section>
+      <section id="machines" class="tab"><header class="page-head"><div><h2>ทะเบียนเครื่องตรวจวิเคราะห์</h2><p class="muted">ใช้ชื่อกลางเดียวกันสำหรับทุกรายการสินค้า</p></div><div class="toolbar"><input id="machineSearch" aria-label="ค้นหาชื่อเครื่อง" placeholder="ค้นหาชื่อเครื่อง"><button id="machineSearchBtn">ค้นหา</button><button id="newMachineBtn" class="primary admin-only">เพิ่มเครื่อง</button></div></header><div class="table-wrap"><table id="machinesTable" class="stack-on-phone"></table></div></section>
+      <section id="suppliers" class="tab"><header class="page-head"><div><h2>ทะเบียน Supplier</h2><p class="muted">สินค้าประจำ Supplier และสต๊อกแยกตามผู้ขายที่รับเข้า</p></div><div class="toolbar"><input id="supplierSearch" aria-label="ค้นหาชื่อ / ผู้ติดต่อ / โทรศัพท์" placeholder="ค้นหาชื่อ / ผู้ติดต่อ / โทรศัพท์"><button id="supplierSearchBtn">ค้นหา</button><button id="newSupplierBtn" class="primary admin-only">เพิ่ม Supplier</button></div></header><p class="panel">ข้อมูลเดิมที่ไม่มีผู้ขายอยู่ใน “ยังไม่ระบุ Supplier” กรุณาผูกผู้ขายจริงในรายการสินค้า • สต๊อกเดิมอ้างอิงผู้ขายจากข้อมูลสินค้า ณ วันย้ายข้อมูล ไม่ใช่หลักฐานการซื้อย้อนหลัง</p><div class="table-wrap"><table id="suppliersTable" class="data-table sortable"></table></div></section>
       <section id="supplier-reviews" class="tab">
         <header class="page-head"><div><h2>ประเมินผู้ขายประจำปี</h2></div></header>
         <form id="supplierReviewFilters" class="panel executive-filters">
@@ -152,16 +217,16 @@
         <header class="page-head">
           <div>
             <h2>รายการสินค้า</h2>
-            <p class="muted">Lot และ Expire ระบุในขั้นตอนรับเข้าคลัง</p>
+            <p class="muted">ระบุ Lot และวันหมดอายุเมื่อรับสินค้าเข้าคลัง</p>
           </div>
           <div class="toolbar">
-            <input id="itemSearch" placeholder="ค้นหารายการสินค้า">
+            <input id="itemSearch" aria-label="ค้นหารายการสินค้า" placeholder="ค้นหารายการสินค้า">
             <select id="itemMachineFilter" aria-label="Filter เครื่องในรายการสินค้า">
               <option value="">ทุกเครื่อง</option>
             </select>
             <button id="itemSearchBtn">ค้นหา</button>
-            <a class="button" href="/api/items/template" download="product-import-template.xlsx">ดาวน์โหลด Template XLSX</a>
-            <button id="importItemsBtn" type="button">นำเข้าสินค้าจาก XLSX</button><input id="importItemsFile" type="file" accept=".xlsx" hidden><span id="importItemsStatus" class="muted" role="status"></span>
+            <a class="button" href="/api/items/template" download="product-import-template.xlsx">ดาวน์โหลดแบบฟอร์ม XLSX</a>
+            <button id="importItemsBtn" type="button">นำเข้า XLSX</button><input id="importItemsFile" type="file" accept=".xlsx" hidden><span id="importItemsStatus" class="muted" role="status"></span>
             <button id="openItemFormBtn" class="primary" type="button">เพิ่มสินค้าใหม่</button>
           </div>
         </header>
@@ -188,14 +253,14 @@
 
       <section id="receive" class="tab">
         <header class="page-head">
-          <div><h2>รับเข้าคลัง</h2><p class="muted">ค้นหาชื่อสินค้า/เครื่อง แล้วเปิด popup เพื่อบันทึกรับเข้า</p></div>
+          <div><h2>รับเข้าคลัง</h2><p class="muted">เลือกสินค้าเพื่อระบุจำนวน Lot และวันหมดอายุ</p></div>
           <div class="toolbar">
-            <input id="receiveItemSearch" placeholder="ค้นหาชื่อสินค้า / เครื่อง / Supplier">
+            <input id="receiveItemSearch" aria-label="ค้นหาชื่อสินค้า / เครื่อง / Supplier" placeholder="ค้นหาชื่อสินค้า / เครื่อง / Supplier">
             <button id="receiveItemSearchBtn" type="button">ค้นหา</button>
           </div>
         </header>
         <div class="table-wrap">
-          <table id="receiveItemsTable" class="data-table sortable"></table>
+          <table id="receiveItemsTable" class="data-table sortable stack-on-phone"></table>
         </div>
         <section id="lastLabels" class="panel hidden">
           <div class="page-head compact"><h3>QR ที่สร้างล่าสุด</h3><button id="printLastLabelsBtn">พิมพ์ / Save PDF</button></div>
@@ -206,24 +271,24 @@
       <section id="reprint" class="tab">
         <header class="page-head">
           <div>
-            <h2>พิมพ์ QR code ซ้ำ</h2>
-            <p class="muted">ค้นหาและเลือก QR ที่ยังอยู่ใน Stock เพื่อพิมพ์ซ้ำ</p>
+            <h2>พิมพ์ QR ซ้ำ</h2>
+            <p class="muted">เลือกได้หลายรายการจากสินค้าที่ยังอยู่ในคลัง</p>
           </div>
           <div class="toolbar">
-            <input id="reprintSearch" placeholder="ค้นหา QR / ชื่อ / Lot">
+            <input id="reprintSearch" aria-label="ค้นหา QR / ชื่อ / Lot" placeholder="ค้นหา QR / ชื่อ / Lot">
             <button id="reprintSearchBtn" type="button">ค้นหา</button>
-            <button id="printSelectedReprintBtn" type="button">พิมพ์รายการที่เลือก</button>
+            <button id="printSelectedReprintBtn" type="button" class="primary">พิมพ์รายการที่เลือก</button>
           </div>
         </header>
         <div class="table-wrap">
-          <table id="reprintTable" class="data-table sortable"></table>
+          <table id="reprintTable" class="data-table sortable stack-on-phone"></table>
         </div>
       </section>
 
       <section id="operations" class="tab">
         <header class="page-head"><div><h2>ประวัติและกลับรายการ</h2><p>บันทึกย้อนหลังโดยไม่ลบรายการเดิม การกลับรายการต้องระบุเหตุผลและใช้สิทธิ์ผู้ดูแล</p></div><button id="refreshOperationsBtn">รีเฟรช</button></header>
         <p class="panel">กลับรายการได้เฉพาะรายการที่สร้างหลังอัปเดตนี้ และ QR ต้องไม่มีการเปลี่ยนแปลงต่อ หากเป็นรายการเก่าให้ใช้ตรวจนับและปรับยอด</p>
-        <div class="table-wrap"><table id="operationsTable"></table></div><button id="moreOperationsBtn" hidden>โหลดรายการก่อนหน้า</button>
+        <div class="table-wrap"><table id="operationsTable" class="stack-on-phone"></table></div><button id="moreOperationsBtn" hidden>โหลดรายการก่อนหน้า</button>
       </section>
       <section id="counts" class="tab">
         <header class="page-head"><div><h2>ตรวจนับและปรับยอดสต๊อก</h2><p>นับเป็นหน่วยที่ใช้ตัดจริง แยกสินค้า Lot และวันหมดอายุ ผู้ดูแลตรวจผลต่างก่อนยืนยัน</p></div><button id="refreshCountsBtn">รีเฟรช</button></header>
@@ -234,18 +299,18 @@
           <label><span>ยอดนับจริง (<span id="countUnit">หน่วย</span>)</span><input name="counted_qty" type="number" min="0" max="1000000000" step="1" required></label>
           <label>เหตุผล<input name="reason" minlength="3" maxlength="500" required></label><button class="primary">บันทึกผลนับเพื่อรอผู้ดูแลยืนยัน</button>
         </form>
-        <div class="table-wrap"><table id="countsTable"></table></div>
+        <div class="table-wrap"><table id="countsTable" class="stack-on-phone"></table></div>
       </section>
       <section id="consume" class="tab">
         <header class="page-head">
-          <div><h2>ตัด Stock</h2><p class="muted">สแกน QR หรือเลือกสินค้าจากคลัง · FEFO</p></div>
-          <div class="toolbar"><input id="stockSearch" placeholder="ค้นหา QR / ชื่อ / Lot"><button id="stockSearchBtn">ค้นหา</button></div>
+          <div><h2>ตัดสต๊อก</h2><p class="muted">สแกน QR หรือเลือกสินค้าจากคลัง · FEFO</p></div>
+          <div class="toolbar"><input id="stockSearch" aria-label="ค้นหา QR / ชื่อ / Lot" placeholder="ค้นหา QR / ชื่อ / Lot"><button id="stockSearchBtn">ค้นหา</button></div>
         </header>
         <form id="consumeForm" class="panel grid-form form-panel">
           <label class="consume-qr">QR code<input name="barcode" autocomplete="off" placeholder="สแกน QR code" required></label>
           <label class="consume-kind">ประเภท<select name="kind"><option value="CONSUME">นำไปใช้งาน</option><option value="DISPOSE">ตัดทิ้ง / หมดอายุ / เสียหาย</option></select></label>
           <label class="consume-reason">เหตุผล / หมายเหตุ<input name="reason" maxlength="500" placeholder="ต้องระบุเมื่อตัดทิ้ง"></label>
-          <button class="primary consume-submit">ตัด Stock จาก QR</button>
+          <button class="primary consume-submit">ตัดสต๊อกจาก QR</button>
           <div class="consume-feedback-row">
             <label class="unit-toggle"><span><input id="autoScanEnabled" type="checkbox" checked> ตัดอัตโนมัติหลังสแกน (ปิดเพื่อยืนยันเอง)</span></label>
             <div id="scanFeedback" aria-live="polite">พร้อมสแกน · ตรวจสินค้า Lot และหน่วยก่อนนำออก</div>
@@ -253,7 +318,7 @@
         </form>
         <div id="recentScans" class="panel" aria-live="polite"></div>
         <div class="table-wrap">
-          <table id="stockTable" class="data-table sortable"></table>
+          <table id="stockTable" class="data-table sortable stack-on-phone"></table>
         </div>
       </section>
 
@@ -309,19 +374,21 @@
       <section id="reports" class="tab">
         <header class="page-head">
           <div>
-            <h2>รายงาน (Report)</h2>
-            <p class="muted">พิมพ์รายงานการรับสินค้าและรายงานการตัด Stock ตามช่วงวันที่</p>
+            <h2>รายงานการเคลื่อนไหว</h2>
+            <p class="muted">เลือกประเภทรายการและช่วงวันที่เพื่อดูรายงาน</p>
           </div>
-          <button id="openBackOrdersReport" type="button">Back Order</button><button id="openExecutiveReport" class="admin-only" type="button">Executive Summary</button><button id="printReportBtn" type="button">พิมพ์รายงาน</button>
+          <div class="page-actions">
+            <button class="button" type="button" id="openInventoryReport">สินค้าคงเหลือ</button>
+            <button id="openBackOrdersReport" type="button">Back Order</button><button id="openExecutiveReport" class="admin-only" type="button">Executive Summary</button><button id="printReportBtn" type="button">พิมพ์รายงาน</button>
+          </div>
         </header>
-        <div class="subnav panel">
-          <button class="subnav-btn" type="button" id="openInventoryReport">สินค้าคงเหลือ</button>
-          <button class="subnav-btn active" type="button" data-report-type="receive">รายงานรับสินค้า</button>
-          <button class="subnav-btn" type="button" data-report-type="consume">รายงานนำไปใช้</button>
-          <button class="subnav-btn" type="button" data-report-type="verification" data-quality-only hidden>รายงานนำไปทวนสอบ</button>
-          <button class="subnav-btn" type="button" data-report-type="dispose">รายงานตัดทิ้ง</button>
-          <button class="subnav-btn" type="button" data-report-type="adjustment">รายงานปรับยอด</button>
-          <button class="subnav-btn" type="button" data-report-type="all">ประวัติทุกประเภท</button>
+        <div class="subnav panel" role="group" aria-label="ประเภทรายการ">
+          <button class="subnav-btn active" type="button" data-report-type="receive">รับสินค้า</button>
+          <button class="subnav-btn" type="button" data-report-type="consume">นำไปใช้</button>
+          <button class="subnav-btn" type="button" data-report-type="verification" data-quality-only hidden>นำไปทวนสอบ</button>
+          <button class="subnav-btn" type="button" data-report-type="dispose">ตัดทิ้ง</button>
+          <button class="subnav-btn" type="button" data-report-type="adjustment">ปรับยอด</button>
+          <button class="subnav-btn" type="button" data-report-type="all">ทุกประเภท</button>
         </div>
         <form id="reportForm" class="panel grid-form form-panel">
           <input name="type" type="hidden" value="receive">
@@ -333,7 +400,7 @@
           <button class="primary span-2">แสดงรายงาน</button>
         </form>
         <div class="table-wrap">
-          <table id="reportTable" class="data-table sortable"></table>
+          <table id="reportTable" class="data-table sortable stack-on-phone"></table>
         </div>
       </section>
 
@@ -341,8 +408,8 @@
         <div class="pr-heading-layout">
         <header class="page-head">
           <div>
-            <h2>สร้างใบสั่งซื้อ (Purchase Requisition)</h2>
-            <p class="muted">เลือกจากรายการแนะนำหรือเพิ่มรายการที่ต้องการสั่งซื้อเอง แล้วพิมพ์เป็น PDF สำหรับลงนาม</p>
+            <h2>สร้างใบขอซื้อ (PR)</h2>
+            <p class="muted">เลือกสินค้า ตรวจจำนวน แล้วส่งขออนุมัติ</p>
           </div>
         </header>
         <form id="prMetaForm" class="panel grid-form form-panel">
@@ -355,13 +422,13 @@
         </div>
         <section class="panel pr-suggestions-layout">
           <aside class="pr-filter-sidebar" aria-label="ตัวกรองรายการแนะนำ">
-            <h3>รายการแนะนำจาก Stock</h3>
+            <h3>รายการแนะนำจากสต๊อก</h3>
             <p class="muted">เลือกได้หลายประเภท • กดซ้ำเพื่อยกเลิก</p>
             <input id="prSource" type="hidden" value="expiring">
-            <div class="pr-source-filters" role="group" aria-label="ประเภทรายการแนะนำจาก Stock">
-              <button type="button" data-pr-source="expiring" aria-pressed="true">ใกล้หมดอายุ</button>
-              <button type="button" data-pr-source="reorder_point" aria-pressed="false">ถึง Reordering Point</button>
-              <button type="button" data-pr-source="reorder" aria-pressed="false">ใกล้หมด Stock</button>
+            <div class="pr-source-filters" role="group" aria-label="ประเภทรายการแนะนำจากสต๊อก">
+              <button type="button" data-pr-source="expiring" aria-pressed="true">หมดอายุ / ใกล้หมดอายุ</button>
+              <button type="button" data-pr-source="reorder_point" aria-pressed="false">ถึงจุดสั่งซื้อ ยังมีของ</button>
+              <button type="button" data-pr-source="reorder" aria-pressed="false">ถึงจุดสั่งซื้อ รวมของหมด</button>
             </div>
             <button id="refreshPrSuggestionsBtn" type="button">รีเฟรชรายการแนะนำ</button>
             <button id="openManualPrDialogBtn" class="primary" type="button">เพิ่มรายการเอง</button>
@@ -372,7 +439,7 @@
               <button id="addAllVisiblePrBtn" class="primary" type="button">เพิ่มรายการทั้งหมดที่แสดง</button>
             </div>
             <div class="table-wrap small">
-              <table id="prSuggestedTable" class="data-table sortable"></table>
+              <table id="prSuggestedTable" class="data-table sortable stack-on-phone"></table>
             </div>
           </div>
         </section>
@@ -382,7 +449,7 @@
             <p class="muted">แก้จำนวน/เหตุผลได้ก่อนพิมพ์</p>
           </div>
           <div class="table-wrap">
-            <table id="prTable" class="data-table sortable"></table>
+            <table id="prTable" class="data-table sortable stack-on-phone"></table>
           </div>
           <div class="button-row end pr-actions">
             <button id="clearPrBtn" type="button">ล้างใบ PR</button>
@@ -398,13 +465,20 @@
       <section id="pr-list" class="tab">
         <header class="page-head">
           <div>
-            <h2>ใบ PR ในระบบ</h2><p class="muted">เฉพาะใบที่อยู่ระหว่างดำเนินการ • ใบที่จบแล้วอยู่ใน Archive PR</p>
-            <p class="muted">Staff เห็นใบที่ตัวเองส่ง ส่วน Admin เห็นทั้งหมดและเป็นผู้อนุมัติ/สั่งพิมพ์</p>
+            <h2>ใบ PR ที่กำลังดำเนินการ</h2><p class="muted">เลือกเลขที่ PR เพื่อดูรายการสินค้า</p>
           </div>
-          <button id="openPrArchiveBtn" type="button">Archive PR</button><button id="prBackOrdersBtn" type="button">รายงาน Back Order</button><button id="refreshPrRequestsBtn" type="button">รีเฟรชใบ PR</button>
+          <div class="page-actions">
+            <button id="refreshPrRequestsBtn" type="button" aria-label="รีเฟรชใบ PR" title="รีเฟรชใบ PR"><svg class="ui-icon" aria-hidden="true"><use href="#icon-refresh"/></svg></button>
+            <button id="openPrArchiveBtn" type="button">Archive PR</button>
+            <button id="prBackOrdersBtn" type="button">Back Order</button>
+            <button type="button" class="primary" data-go="pr"><svg class="ui-icon" aria-hidden="true"><use href="#icon-plus"/></svg>สร้างใบ PR</button>
+          </div>
         </header>
-        <section class="panel">
-          <p class="panel">1. อนุมัติ → 2. ออก PO พร้อมไฟล์/Link → 3. รับเข้าตามรายการและจำนวนจริง → 4. จบกระบวนการเมื่อรับครบ • ส่วนที่รับไม่ครบจะแสดงใน Back Order</p>
+        <section>
+          <details class="panel pr-help">
+            <summary>ขั้นตอนการจัดซื้อ</summary>
+            <ol><li>อนุมัติใบ PR</li><li>ออก PO พร้อมแนบไฟล์หรือลิงก์</li><li>รับเข้าตามจำนวนจริงและติดตามยอดค้างใน Back Order</li><li>จบกระบวนการเมื่อไม่มียอดค้างรับ</li></ol>
+          </details>
           <div class="table-wrap">
             <table id="prRequestsTable" class="data-table sortable"></table>
           </div>
@@ -414,7 +488,7 @@
 
       <section id="pr-archive" class="tab"><header class="page-head"><div><h2>Archive PR</h2><p class="muted">ใบ PR ที่จบกระบวนการแล้ว • Admin เห็นทั้งหมด Staff เห็นใบของตนเอง</p></div><button id="backToActivePrBtn" type="button">กลับใบ PR ที่ดำเนินการอยู่</button></header><form id="prArchiveForm" class="panel executive-filters"><label>ค้นหาย้อนหลัง<input name="q" placeholder="เลข PR / PO / Supplier / สินค้า / ผู้ขอซื้อ"></label><button class="primary">ค้นหา / รีเฟรช</button></form><p id="prArchiveStatus" role="status"></p><div class="table-wrap"><table id="prArchiveTable"></table></div><div id="prArchiveTableCards" class="mobile-records"></div><div class="button-row"><button id="prArchivePreviousBtn" type="button">ก่อนหน้า</button><span id="prArchivePage"></span><button id="prArchiveNextBtn" type="button">ถัดไป</button></div></section>
       <section id="settings" class="tab">
-        <header class="page-head"><div><h2>ตั้งค่า</h2><p class="muted">Backup, Restore, Users, Audit และข้อมูลระบบ</p></div></header>
+        <header class="page-head"><div><h2>ตั้งค่า</h2><p class="muted">การตั้งค่าที่แสดงขึ้นอยู่กับสิทธิ์ของบัญชี</p></div></header>
         <div class="settings-tabs" role="tablist" aria-label="หัวข้อการตั้งค่า">
           <button type="button" id="settings-tab-branding" class="settings-tab-button " data-settings-tab="branding" role="tab" aria-controls="settings-panel-branding" aria-selected="true" tabindex="0">โลโก้ / การพิมพ์</button>
           <button type="button" id="settings-tab-database" class="settings-tab-button admin-only" data-settings-tab="database" role="tab" aria-controls="settings-panel-database" aria-selected="false" tabindex="-1">ฐานข้อมูล / Export</button>
@@ -563,14 +637,14 @@
         <button type="button" id="closeReceiveDialogBtn" class="ghost">ปิด</button>
       </div>
       <input name="item_id" type="hidden" required>
-      <label class="span-2">รับจากใบ PR ที่อนุมัติแล้ว (ไม่บังคับ)<select name="pr_line_id"><option value="">รับเข้าทั่วไป</option></select></label>
+      <label class="span-2">รับเข้าตามใบสั่งซื้อ (ถ้ามี)<select name="pr_line_id"><option value="">รับเข้าทั่วไป</option></select></label>
       <p id="prReceiptHint" class="span-2 muted"></p>
       <label>จำนวน<input name="quantity" type="number" min="1" value="1" required></label>
       <label>รับเข้าเป็น<select name="unit_mode"><option value="sub">หน่วยย่อย</option><option value="main">หน่วยหลัก</option></select></label>
-      <label>Sticker QR<select name="sticker_mode"><option value="sub">หน่วยย่อยหลายดวง</option><option value="main">หน่วยหลัก 1 ดวง</option></select></label>
+      <label>สติ๊กเกอร์ QR<select name="sticker_mode"><option value="sub">หน่วยย่อยหลายดวง</option><option value="main">หน่วยหลัก 1 ดวง</option></select></label>
       <label>Lot<input name="lot" list="lotOptions" autocomplete="off" required><small id="lotHint" class="field-note">เลือก Lot เดิมหรือพิมพ์ Lot ใหม่ได้</small><datalist id="lotOptions"></datalist></label>
       <label>วันหมดอายุ<input name="expiry_date" type="date" min="1900-01-01" max="2199-12-31" required></label>
-      <label>Note<input name="note"></label>
+      <label>หมายเหตุ<input name="note"></label>
       <fieldset id="receiptInspectionFields" class="span-2 grid-form" hidden disabled>
         <legend>ข้อมูลการจัดส่ง / ตรวจรับ</legend>
         <p class="span-2 muted">บันทึกข้อสังเกตเท่านั้น ยังไม่ใช่ผลยอมรับหรืออนุมัติปล่อยใช้ สินค้า Lot เดิมที่รับคนละครั้งจะแยกรหัสการจัดส่ง</p>
@@ -598,7 +672,7 @@
         <button id="manualPrSearchBtn" type="button">ค้นหา</button>
       </div>
       <div class="table-wrap">
-        <table id="manualPrTable" class="data-table sortable"></table>
+        <table id="manualPrTable" class="data-table sortable stack-on-phone"></table>
       </div>
     </div>
   </dialog>

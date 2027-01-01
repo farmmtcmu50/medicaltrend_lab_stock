@@ -5,6 +5,8 @@ const state = {
   dashboard: [],
   prSuggestionRows: [],
   dashboardCardFilter: "all",
+  dashboardView: "stock",
+  dashboardDates: {period:"month"},
   stock: [],
   reprintStock: [],
   lotOptions: [],
@@ -67,6 +69,7 @@ async function boot() {
 
 function bindUi() {
   bindTableLayout();
+  bindWorkspace();
   bindProcurementUi();
   bindExecutiveUi();
   supplierReviews.bind();
@@ -119,6 +122,7 @@ function bindUi() {
     const open=button.getAttribute("aria-expanded")!=="true";
     button.setAttribute("aria-expanded",String(open));
     document.getElementById(button.getAttribute("aria-controls")).hidden=!open;
+    if (open) button.closest(".nav-group").scrollIntoView({block:"nearest"});
   }));
   $$(".nav[data-tab]").forEach((btn) => btn.addEventListener("click", () => {
     switchTab(btn.dataset.tab);
@@ -129,12 +133,26 @@ function bindUi() {
     }
   }));
 
-  $("#dashboardSearchBtn").addEventListener("click", refreshDashboard);
-  $("#dashboardSearch").addEventListener("keydown", enter(refreshDashboard));
-  $("#dashboardMachineFilter").addEventListener("change", refreshDashboard);
-  $("#refreshDashboardBtn").addEventListener("click", refreshDashboard);
-  $('#dashboardPeriod').addEventListener('change',()=>{const custom=$('#dashboardPeriod').value==='custom';$('#dashboardStartLabel').hidden=!custom;$('#dashboardEndLabel').hidden=!custom;if(!custom||($('#dashboardStart').value&&$('#dashboardEnd').value))refreshDashboard().catch(e=>toast(e.message,true));});
-  for(const id of ['dashboardStart','dashboardEnd'])$('#'+id).addEventListener('change',()=>{if($('#dashboardStart').value&&$('#dashboardEnd').value)refreshDashboard().catch(e=>toast(e.message,true));});
+  const reloadDashboard = () => refreshDashboard().catch(error=>toast(error.message,true));
+  $("#dashboardSearchBtn").addEventListener("click", reloadDashboard);
+  $("#dashboardSearch").addEventListener("keydown", enter(reloadDashboard));
+  $("#dashboardSearch").addEventListener("input", event=>{if(!event.target.value)reloadDashboard();});
+  $("#dashboardMachineFilter").addEventListener("change", reloadDashboard);
+  $("#refreshDashboardBtn").addEventListener("click", reloadDashboard);
+  $$("[data-dashboard-view]").forEach(button => button.addEventListener("click", () => {
+    state.dashboardView = button.dataset.dashboardView;
+    renderAnalytics();
+  }));
+  $("#dashboardPeriod").addEventListener("change", () => {
+    const custom = $("#dashboardPeriod").value === "custom";
+    $("#dashboardStartLabel").hidden = $("#dashboardEndLabel").hidden = !custom;
+    if (custom) {
+      $("#dashboardStart").value ||= state.analytics.range.start;
+      $("#dashboardEnd").value ||= state.analytics.range.end;
+    }
+    applyDashboardDates();
+  });
+  for (const id of ["dashboardStart","dashboardEnd"]) $("#"+id).addEventListener("change",applyDashboardDates);
   $('#setPurchaseTotalBtn').addEventListener('click',()=>{const a=state.analytics;if(!a)return;$('#purchaseTotalPeriod').textContent=`${a.range.start} ถึง ${a.range.end}`;$('#purchaseTotalForm').total_value.value=a.purchase_total??'';$('#purchaseTotalDialog').showModal();});
   $('#closePurchaseTotal').addEventListener('click',()=>$('#purchaseTotalDialog').close());
   $('#purchaseTotalForm').addEventListener('submit',async event=>{event.preventDefault();try{const a=state.analytics;await api('/api/dashboard/purchase-total',{method:'PUT',body:{start:a.range.start,end:a.range.end,total_value:Number(event.target.total_value.value)}});$('#purchaseTotalDialog').close();await refreshDashboard();toast('บันทึกมูลค่าซื้อแล้ว');}catch(e){toast(e.message,true);}});
@@ -142,12 +160,6 @@ function bindUi() {
   $('#deliveryTermsForm').addEventListener('submit',async event=>{event.preventDefault();try{await api('/api/dashboard/delivery',{method:'PUT',body:formData(event.target)});$('#deliveryTermsDialog').close();$('#analyticsDetailsDialog').close();await refreshDashboard();toast('บันทึกวันจัดซื้อแล้ว');}catch(e){toast(e.message,true);}});
   $$(".dashboard-filter-card").forEach((card) => {
     card.addEventListener("click", () => setDashboardCardFilter(card.dataset.dashboardFilter));
-    card.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        setDashboardCardFilter(card.dataset.dashboardFilter);
-      }
-    });
   });
   $('#importItemsBtn').addEventListener('click',()=>$('#importItemsFile').click());
   $('#importItemsFile').addEventListener('change',previewItemsFile);
@@ -250,7 +262,10 @@ function showApp() {
   showPendingStockWrite();
   $("#loginView").classList.add("hidden");
   $("#appView").classList.remove("hidden");
-  $("#userLabel").textContent = `${state.user.username} (${state.user.role})`;
+  $("#userLabel").textContent = state.user.username;
+  $("#userAvatar").textContent = state.user.username.slice(0,1).toUpperCase();
+  $("#userRole").textContent = state.user.role === "admin" ? "ผู้ดูแลระบบ" : "เจ้าหน้าที่";
+  $("#mobileUser").textContent = `${state.user.username} · ${$("#userRole").textContent}`;
   if ($("#prMetaForm") && !$("#prMetaForm").requester.value) $("#prMetaForm").requester.value = state.user.username;
   $$(".admin-only").forEach((el) => el.classList.toggle("hidden", state.user.role !== "admin"));
   $$(".password-only").forEach((el) => el.classList.toggle("hidden", state.auth === "access"));
@@ -269,24 +284,109 @@ function selectSettingsTab(key){
  $$('[data-settings-panel]').forEach(panel=>{panel.hidden=panel.dataset.settingsPanel!==state.settingsTab;});
 }
 
+// Use the actual menu entries, including collapsed children, for shortcuts and search.
+function menuEntries(query) {
+  const aliases = {
+    dashboard:"dashboard", consume:"stock เบิก สแกน qr", reprint:"barcode บาร์โค้ด",
+    receive:"รับสินค้า po", quality:"อนุมัติ คุณภาพ", suppliers:"ผู้ขาย",
+    "pr-list":"ใบสั่งซื้อ", pr:"ใบขอซื้อ", "pr-archive":"ย้อนหลัง",
+    "inventory-report":"stock สต๊อก", "back-orders":"ค้างรับ", "shelf-life":"อายุสินค้า",
+    executive:"ผู้บริหาร", items:"นำเข้า xlsx",
+  };
+  const words = query.toLowerCase().trim().split(/\s+/);
+  return $$(".nav[data-tab]").filter(button=>!button.hidden && !button.classList.contains("hidden"))
+    .map(button=>({
+      tab:button.dataset.tab,
+      label:button.textContent.trim(),
+      group:button.closest(".nav-group")?.querySelector("[data-nav-toggle]")?.textContent.trim() || "",
+    }))
+    .filter(({label,group,tab})=>{
+      const text = [label,group,aliases[tab]].join(" ").toLowerCase();
+      return words.every(word=>text.includes(word));
+    });
+}
+
+function bindWorkspace() {
+  const toggle = $("#sidebarToggle");
+  toggle.addEventListener("click", () => {
+    const collapsed = $("#appView").classList.toggle("sidebar-collapsed");
+    toggle.setAttribute("aria-expanded",String(!collapsed));
+    toggle.title = collapsed ? "แสดงเมนูด้านข้าง" : "ซ่อนเมนูด้านข้าง";
+    toggle.setAttribute("aria-label",toggle.title);
+    scheduleTableLayout();
+  });
+  $$("[data-go]").forEach(button=>button.addEventListener("click",()=>switchTab(button.dataset.go)));
+  const dialog = $("#menuDialog"), query = $("#menuQuery"), matches = $("#menuMatches");
+  if (/Mac/.test(navigator.platform)) $("#menuShortcut").textContent = "⌘ K";
+  function search() {
+    matches.innerHTML = menuEntries(query.value).map(({tab,label,group}) =>
+      `<button type="button" data-result="${esc(tab)}">${esc(label)}<small>${esc(group)}</small></button>`
+    ).join("") || '<p class="muted" role="status">ไม่พบเมนูที่ตรงกับคำค้น</p>';
+    matches.scrollTop = 0;
+  }
+  function openSearch() {
+    $("#mobileMenuBtn").setAttribute("aria-expanded","false");
+    query.value = "";
+    search();
+    dialog.showModal();
+    query.focus();
+  }
+  $$("[data-menu-search]").forEach(button=>button.addEventListener("click",openSearch));
+  $("#closeMenuSearch").addEventListener("click",()=>dialog.close());
+  query.addEventListener("input",search);
+  matches.addEventListener("click",event=>{
+    const result = event.target.closest("[data-result]");
+    if (!result) return;
+    dialog.close();
+    switchTab(result.dataset.result);
+  });
+  dialog.addEventListener("keydown",event=>{
+    if (event.isComposing) return;
+    const choices = [query,...$$("button",matches)];
+    const index = choices.indexOf(event.target);
+    if (index === -1) return;
+    if (index === 0 && event.key === "Enter") choices[1]?.click();
+    if (["ArrowUp","ArrowDown"].includes(event.key)) {
+      event.preventDefault();
+      choices[(index + (event.key==="ArrowUp" ? -1 : 1) + choices.length) % choices.length].focus();
+    }
+  });
+  document.addEventListener("keydown",event=>{
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase()==="k" && state.user && !$("dialog[open]")) {
+      event.preventDefault();
+      openSearch();
+    }
+  });
+  window.addEventListener("hashchange",()=>{
+    const tab = location.hash.slice(1) || "dashboard";
+    if (state.user && $(".tab.active")?.id !== tab) switchTab(tab);
+  });
+}
+
 function switchTab(tab) {
   if(tab==='executive'&&state.user?.role!=='admin')tab='reports';
-  $$(".nav").forEach((b) => {
-    const isPrParent = b.classList.contains("nav-parent") && ['pr-list','pr-archive'].includes(tab);
-    b.classList.toggle("active", b.dataset.tab === tab || (b.dataset.tab === "suppliers" && tab === "supplier-reviews") || isPrParent || (b.dataset.tab==='reports'&&['executive','back-orders','shelf-life','inventory-report'].includes(tab)));
+  const links = $$(".nav[data-tab]");
+  if (!links.some(link=>link.dataset.tab===tab && !link.hidden && !link.classList.contains("hidden"))) tab="dashboard";
+  links.forEach(link => {
+    const active = link.dataset.tab === tab;
+    link.classList.toggle("active",active);
+    if (active) {
+      link.setAttribute("aria-current","page");
+      $("#currentPage").textContent = link.textContent.trim();
+    } else link.removeAttribute("aria-current");
   });
   $$(".nav-group").forEach(group=>{
     const toggle=$("[data-nav-toggle]",group);
     if(!toggle)return;
     const active=$$("[data-tab]",group).some(button=>button.dataset.tab===tab);
     toggle.classList.toggle("active",active);
-    if(active){
-      toggle.setAttribute("aria-expanded","true");
-      document.getElementById(toggle.getAttribute("aria-controls")).hidden=false;
-    }
+    toggle.setAttribute("aria-expanded",String(active));
+    document.getElementById(toggle.getAttribute("aria-controls")).hidden=!active;
   });
+  $(".nav[aria-current='page']")?.scrollIntoView?.({block:"nearest"});
   $$(".tab").forEach((el) => el.classList.toggle("active", el.id === tab));
-  location.hash = tab;
+  if (location.hash !== "#"+tab && (location.hash || tab !== "dashboard")) window.history?.pushState(null,"","#"+tab);
+  window.scrollTo?.(0,0);
   if (tab === 'pr-list') refreshPurchaseRequisitions().catch(error=>toast(error.message,true));
   if (tab === 'pr-archive') refreshPrArchive().catch(error=>toast(error.message,true));
   if (tab === "back-orders") refreshBackOrders().catch(error=>toast(error.message,true));
@@ -384,63 +484,83 @@ function applyBranding() {
   $$(".brand-logo").forEach((img) => { img.src = state.branding.logo_data_url; });
 }
 
-async function refreshDashboard() {
+function applyDashboardDates() {
+  const period = $("#dashboardPeriod").value;
+  const start = $("#dashboardStart").value, end = $("#dashboardEnd").value;
+  if (period === "custom" && (!start || !end)) return;
+  refreshDashboard(period === "custom" ? {period,start,end} : {period}).catch(error=>toast(error.message,true));
+}
+
+let dashboardRequest = 0;
+// Incomplete or rejected custom dates must not break stock refreshes from other menus.
+async function refreshDashboard(dates = state.dashboardDates) {
+  const request = ++dashboardRequest;
   const q = encodeURIComponent($("#dashboardSearch").value.trim());
   const selectedMachine = $("#dashboardMachineFilter").value.trim();
   const machine = encodeURIComponent(selectedMachine);
-  const dates=new URLSearchParams({period:$('#dashboardPeriod').value,start:$('#dashboardStart').value,end:$('#dashboardEnd').value});
-  const res = await api(`/api/dashboard?q=${q}&machine=${machine}&${dates}`);
+  const res = await api(`/api/dashboard?q=${q}&machine=${machine}&${new URLSearchParams(dates)}`);
+  if (request !== dashboardRequest) return;
+  state.dashboardDates = dates;
+  const timestamp = new Date().toLocaleString("th-TH-u-ca-gregory", {day:"numeric", month:"short", year:"numeric", hour:"2-digit", minute:"2-digit", timeZone:"Asia/Bangkok"});
+  $("#dashboardUpdated").textContent = "อัปเดตล่าสุด " + timestamp + " น.";
   for(const id of ["dashboardStockDialog","analyticsDetailsDialog"])if($("#"+id).open)$("#"+id).close();
   state.dashboardPermissions=res.permissions;
   state.analytics=res.analytics;
   state.dashboard = res.rows;
   renderAnalytics();
   renderMachineFilter($("#dashboardMachineFilter"), res.machines || [], selectedMachine);
-  $("#sumExpiringItems").textContent = res.rows.filter((row) => row.status === "EXPIRING").length;
-  $("#sumExpiredItems").textContent = res.rows.filter((row) => row.status === "EXPIRED").length;
-  $("#sumCriticalItems").textContent = res.rows.filter((row) => row.status === "CRITICAL").length;
-  $("#sumReorderItems").textContent = res.rows.filter((row) => Number(row.qty_sub) <= Number(row.reorder_point_sub)).length;
-  if (res.can_view_prices) {
+  for (const [key,id] of Object.entries({critical:"Critical",reorder:"Reorder",expiring:"Expiring",expired:"Expired"})) {
+    const count = filteredDashboardRows(key).length;
+    $("#sum"+id+"Items").textContent = count;
+    const rate = $("#rate"+id);
+    if (rate) rate.textContent = res.rows.length ? (100*count/res.rows.length).toFixed(1)+"%" : "";
+  }
+  if (res.can_view_prices && canViewPrices()) {
     $("#sumValue").textContent = money(res.total_value);
     $("#sumAgingValue").textContent = money(res.rows
       .filter((row) => ["EXPIRED", "EXPIRING"].includes(row.status))
       .reduce((sum, row) => sum + Number(row.stock_value || 0), 0));
   }
-  $$('#dashboard .dashboard-filter-card').forEach(el=>el.classList.toggle('hidden',!res.permissions?.stock||(el.classList.contains('price-only')&&!res.can_view_prices)));
-  renderDashboardCardFilterState();
   renderDashboardColumns();
   renderDashboardTable();
 }
 
 function setDashboardCardFilter(filter) {
-  const next = filter || "all";
-  state.dashboardCardFilter = state.dashboardCardFilter === next && next !== "all" ? "all" : next;
-  renderDashboardCardFilterState();
+  state.dashboardCardFilter = filter;
   renderDashboardTable();
   if(!$("#dashboardStockDialog").open)$("#dashboardStockDialog").showModal();
 }
 
-function renderDashboardCardFilterState() {
-  $$(".dashboard-filter-card").forEach((card) => {
-    const filter = card.dataset.dashboardFilter || "all";
-    card.classList.toggle("active", filter === state.dashboardCardFilter);
-  });
+const dashboardTitles = {
+  all:"สินค้าทั้งหมด", critical:"หมดสต๊อก", reorder:"ถึงจุดสั่งซื้อ (รวมสินค้าหมดสต๊อก)",
+  expiring:"ใกล้หมดอายุ", expired:"หมดอายุแล้ว", aging:"ใกล้หมดอายุและหมดอายุ",
+  above:"สูงกว่าจุดสั่งซื้อ", low:"ถึงจุดสั่งซื้อและยังมีของ",
+};
+function filteredDashboardRows(filter = state.dashboardCardFilter) {
+  const below = row => Number(row.qty_sub) <= Number(row.reorder_point_sub || 0);
+  switch (filter) {
+    case "above": return state.dashboard.filter(row => row.qty_sub > 0 && !below(row));
+    case "low": return state.dashboard.filter(row => row.qty_sub > 0 && below(row));
+    case "critical": return state.dashboard.filter(row => Number(row.qty_sub) <= 0);
+    case "reorder": return state.dashboard.filter(below);
+    case "expiring": return state.dashboard.filter(row => row.status === "EXPIRING");
+    case "expired": return state.dashboard.filter(row => row.status === "EXPIRED");
+    case "aging": return state.dashboard.filter(row => ["EXPIRED","EXPIRING"].includes(row.status));
+    default: return state.dashboard;
+  }
 }
 
-function filteredDashboardRows() {
-  if (state.dashboardCardFilter === "expiring") return state.dashboard.filter((row) => row.status === "EXPIRING");
-  if (state.dashboardCardFilter === "expired") return state.dashboard.filter((row) => row.status === "EXPIRED");
-  if (state.dashboardCardFilter === "critical") return state.dashboard.filter((row) => row.status === "CRITICAL");
-  if (state.dashboardCardFilter === "reorder") return state.dashboard.filter((row) => Number(row.qty_sub) <= Number(row.reorder_point_sub));
-  if (state.dashboardCardFilter === "aging") return state.dashboard.filter((row) => ["EXPIRED", "EXPIRING"].includes(row.status));
-  return state.dashboard;
+function stockBadge(status) {
+  const labels = {CRITICAL:"หมดสต๊อก",REORDER:"ถึงจุดสั่งซื้อ",EXPIRING:"ใกล้หมดอายุ",EXPIRED:"หมดอายุ",OK:"ปกติ"};
+  return `<span class="badge ${esc(status)}">${esc(labels[status] || status)}</span>`;
 }
 
 function renderDashboardTable() {
   const rows=filteredDashboardRows(),columns=dashboardVisibleColumns();if(rows.some(row=>row.status==='EXPIRED'))columns.push(['dispose_action','ตัดทิ้ง']);
+  $("#dashboardStockTitle").textContent = `${dashboardTitles[state.dashboardCardFilter]} · ${rows.length} รายการ`;
   renderTable($("#dashboardTable"), columns, rows, {
     dispose_action:(_,row)=>row.status==='EXPIRED'?expiredDisposeButton(row.item_id):'',
-    status: (v) => `<span class="badge ${v}">${v}</span>`,
+    status: stockBadge,
     unit_price: money, main_unit_price: money, stock_value: money,
   }, (row) => row.status);
   applyDashboardColumnVisibility();
@@ -557,7 +677,8 @@ async function refreshItems() {
 }
 
 function dashboardVisibleColumns() {
-  return dashboardColumns.filter(([key]) => (state.dashboardPermissions?.finance ?? canViewPrices()) || !priceColumnKeys.has(key));
+  const showPrices = canViewPrices() && state.dashboardPermissions?.finance !== false;
+  return dashboardColumns.filter(([key]) => showPrices || !priceColumnKeys.has(key));
 }
 
 async function loadItemColumnPreference(){
@@ -589,7 +710,7 @@ function renderItemColumns(){
 function itemVisibleColumns() {
   return [
     ["active_label", "สถานะ"], ["reagent_name", "ชื่อ"], ["machine", "เครื่อง"], ["main_unit", "หน่วยหลัก"], ["sub_unit", "หน่วยย่อย"],
-    ["sub_per_main", "ย่อย/หลัก"], ["stock_quantity", "คงเหลือใน Stock"], ["supplier", "Supplier"], ["lead_time_days", "Lead"],
+    ["sub_per_main", "ย่อย/หลัก"], ["stock_quantity", "คงเหลือ"], ["supplier", "Supplier"], ["lead_time_days", "Lead"],
     ["reorder_point_sub", "Safety Stock"], ["main_unit_price", "ราคาต้นทุน"], ["actions", "จัดการ"],
   ].filter(([key]) => canViewPrices() || !priceColumnKeys.has(key));
 }
@@ -658,10 +779,10 @@ async function refreshStock() {
 
 function renderStock() {
   renderTable($("#stockTable"), [
-    ["barcode", "QR code"], ["reagent_name", "ชื่อ"], ["lot", "Lot"], ["expiry_date", "Expire"],
+    ["barcode", "QR code"], ["reagent_name", "สินค้า"], ["lot", "Lot"], ["expiry_date", "หมดอายุ"],
     ["quantity_sub", state.qualityEnforced?"จำนวนที่มีจริง":"จำนวน"], ...(state.qualityEnforced?[["usable_quantity","พร้อมใช้"],["quality_status","สถานะคุณภาพ"]]:[]), ["sub_unit", "หน่วย"], ["received_at", "รับเมื่อ"], ["actions", "ตัดออก"],
   ], state.stock.map((row) => ({ ...row, actions: row.barcode })), {
-    actions: (_, row) => `<button data-manual-consume="${row.barcode}">ตัด Manual</button>`,
+    actions: (_, row) => `<button data-manual-consume="${esc(row.barcode)}">ตัดสต๊อก</button>`,
   });
   $$("[data-manual-consume]").forEach((btn) => btn.addEventListener("click", () => manualConsume(btn.dataset.manualConsume)));
 }
@@ -671,7 +792,7 @@ async function refreshReprintStock() {
   const res = await api(`/api/stock/available?q=${q}`);
   state.reprintStock = res.rows;
   renderTable($("#reprintTable"), [
-    ["select", ""], ["barcode", "QR code"], ["reagent_name", "ชื่อ"], ["lot", "Lot"], ["expiry_date", "Expire"],
+    ["select", "เลือก"], ["barcode", "QR code"], ["reagent_name", "สินค้า"], ["lot", "Lot"], ["expiry_date", "หมดอายุ"],
     ["quantity_sub", "จำนวน"], ["sub_unit", "หน่วย"], ["type", "ประเภท"], ["actions", "พิมพ์"],
   ], res.rows.map((row) => ({
     ...row,
@@ -797,7 +918,7 @@ function renderPrSuggestions() {
   if (!table) return;
   const rows = suggestedPrRows();
   renderTable(table, [
-    ["select", ""], ["status", "สถานะ"], ["name", "ชื่อ"], ["qty_main_display", "Stock ปัจจุบัน"], ["order_qty", "จำนวนสั่ง"], ["actions", "เพิ่ม"],
+    ["select", "เลือก"], ["status", "สถานะ"], ["name", "ชื่อ"], ["qty_main_display", "Stock ปัจจุบัน"], ["order_qty", "จำนวนสั่ง"], ["actions", "เพิ่ม"],
   ], rows.map((row) => ({
     ...row,
     select: row.item_id,
@@ -806,8 +927,8 @@ function renderPrSuggestions() {
     reason: prReason(row),
     actions: row.item_id,
   })), {
-    select: (_, row) => `<input class="row-check pr-suggest-check" type="checkbox" value="${esc(row.item_id)}">`,
-    status: (v) => `<span class="badge ${v}">${v}</span>`,
+    select: (_, row) => `<input class="row-check pr-suggest-check" type="checkbox" value="${esc(row.item_id)}" aria-label="เลือก ${esc(row.name)}">`,
+    status: stockBadge,
     name: (v,row)=>`<button type="button" class="pr-detail-link" data-pr-suggest-detail="${esc(row.item_id)}" aria-label="ดูรายละเอียด ${esc(v)}">${esc(v)}</button>`,
     order_qty: (v, row) => `<div class="pr-suggest-quantity"><input class="table-input pr-suggest-qty" aria-label="จำนวนสั่ง ${esc(row.name)}" data-pr-qty="${esc(row.item_id)}" type="number" min="1" step="1" value="${esc(v)}"><span>${esc(row.main_unit||row.sub_unit||'')}</span></div>`,
     actions: (_, row) => `<button data-add-pr-suggest="${esc(row.item_id)}" type="button">เพิ่ม</button>`,
@@ -1359,7 +1480,7 @@ function scheduleTableLayout() {
   if(!section)return;
   const bottomPadding=parseFloat(getComputedStyle($(".content")).paddingBottom) || 12;
   const plans=$$(".table-wrap",section).filter(wrap=>
-   !wrap.closest("dialog") && wrap.getClientRects().length
+   !wrap.closest("dialog, .expiry-priority") && wrap.getClientRects().length
   ).map(wrap=>{
    let footer=0;
    let ancestor=wrap;
@@ -1789,11 +1910,28 @@ function renderTable(table, cols, rows, formatters = {}, rowClass = null) {
     label,
     value: formatters[key] ? formatters[key](row[key] ?? "", row) : formatDisplayValue(key, row[key] ?? ""),
   }))}));
-  table.innerHTML = `<thead><tr>${cols.map(([key, label]) => `<th data-key="${key}">${label}</th>`).join("")}</tr></thead><tbody></tbody>`;
+  table.innerHTML = `<thead><tr>${cols.map(([key, label]) => `<th scope="col" data-key="${key}">${label}</th>`).join("")}</tr></thead><tbody></tbody>`;
+  const stack = table.classList.contains("stack-on-phone");
   $("tbody", table).innerHTML = records.map(({row, fields}) =>
-    `<tr class="${rowClass ? rowClass(row) : ""}">${fields.map(({key, value}) => `<td data-key="${key}">${value}</td>`).join("")}</tr>`
+    `<tr class="${rowClass ? rowClass(row) : ""}">${fields.map(({key, label, value}) => `<td data-key="${key}"${stack ? ` data-label="${esc(label)}"` : ""}>${value}</td>`).join("")}</tr>`
   ).join("");
-  $$("th", table).forEach((th) => th.addEventListener("click", () => sortTable(table, th.cellIndex)));
+  if (!records.length && table.id !== "qualityShipmentsTable") {
+    const message = table.id === "prTable" ? "เลือกสินค้าจากรายการแนะนำ หรือกดเพิ่มรายการเอง" : "ไม่พบรายการ";
+    $("tbody",table).innerHTML = `<tr class="empty-row"><td colspan="${cols.length}">${message}</td></tr>`;
+  }
+  delete table.dataset.sortIndex;
+  $$("th", table).forEach(th => {
+    if (["actions","action","select","dispose_action"].includes(th.dataset.key) || records.length < 2) return;
+    th.tabIndex = 0;
+    th.title = "เรียงตาม" + th.textContent;
+    th.addEventListener("click", () => sortTable(table, th.cellIndex));
+    th.addEventListener("keydown", event=>{
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        th.click();
+      }
+    });
+  });
   const layout = mobileRecordLayouts[table.id];
   if (layout) renderMobileRecords(wrap, $(`#${table.id}Cards`), records, layout);
 }
@@ -1835,6 +1973,10 @@ function sortTable(table, index) {
   rows.forEach((r) => tbody.appendChild(r));
   table.dataset.sortIndex = index;
   table.dataset.sortDir = asc ? "asc" : "desc";
+  $$("th",table).forEach(th=>{
+    if (th.cellIndex === index) th.setAttribute("aria-sort",asc ? "ascending" : "descending");
+    else th.removeAttribute("aria-sort");
+  });
 }
 
 function compare(a, b, asc) {
@@ -2207,49 +2349,170 @@ function renderInventoryVisual(a,rows,onDetails){
  host.querySelectorAll('[data-visual-machine]').forEach(button=>button.addEventListener('click',()=>onDetails({machine:button.dataset.visualMachine})));
 }
 
-function renderAnalytics(){
- const a=state.analytics,rows=state.dashboard||[];
- if(!a)return;
- const all=rows.length,empty=rows.filter(r=>Number(r.qty_sub)<=0).length,rop=rows.filter(r=>Number(r.qty_sub)<=Number(r.reorder_point_sub)).length;
+function availableDashboardViews(permissions) {
+  const views = [];
+  if (permissions?.stock || permissions?.near) views.push("stock");
+  if (permissions?.finance && canViewPrices()) views.push("finance");
+  if (permissions?.delivery) views.push("delivery");
+  return views;
+}
+
+function renderAnalytics() {
+  const a = state.analytics;
+  if (!a) return;
+  const permissions = state.dashboardPermissions;
+  const views = availableDashboardViews(permissions);
+  if (!views.includes(state.dashboardView)) state.dashboardView = views[0];
+  const view = state.dashboardView;
+  const host = $("#dashboardCharts");
+  $(".dashboard-tools").hidden = !view;
+  $(".dashboard-tabs").hidden = views.length < 2;
+  $$("[data-dashboard-view]").forEach(button => {
+    button.hidden = !views.includes(button.dataset.dashboardView);
+    button.setAttribute("aria-pressed",String(button.dataset.dashboardView === view));
+  });
+  $("#analysisControls").hidden = !view || view === "stock";
+  $("#dashboardPeriod").value = state.dashboardDates.period;
+  const custom = state.dashboardDates.period === "custom";
+  $("#dashboardStartLabel").hidden = $("#dashboardEndLabel").hidden = !custom;
+  if (custom) {
+    $("#dashboardStart").value = state.dashboardDates.start;
+    $("#dashboardEnd").value = state.dashboardDates.end;
+  }
+  $("#setPurchaseTotalBtn").hidden = view !== "finance";
+  $("#stockTiles").hidden = view !== "stock" || !permissions?.stock;
+  $("#financeTiles").hidden = $("#financeNote").hidden = view !== "finance";
+  $("#analyticsPeriodNote").textContent = `${formatDateOnly(a.range.start)} – ${formatDateOnly(a.range.end)} · ${a.range.days} วัน`;
+  host.className = "analytics-grid " + (view || "restricted");
+  if (!view) {
+    host.innerHTML = '<p class="panel">ผู้ดูแลยังไม่ได้อนุญาตให้บัญชีนี้ดูข้อมูลภาพรวมคลัง</p>';
+    return;
+  }
+  if (view === "stock") {
+    host.innerHTML = (permissions.stock ? stockLevelChart() : "") + (permissions.near ? expiryOverview(a.near) : "");
+    $$("[data-stock-level]", host).forEach(button =>
+      button.addEventListener("click",()=>setDashboardCardFilter(button.dataset.stockLevel)));
+    $$("[data-near-all], [data-near-machine]", host).forEach(button =>
+      button.addEventListener("click",()=>openAnalyticsDetails("near",{
+        machine:button.dataset.nearMachine, bucket:button.dataset.nearBucket,
+      })));
+    return;
+  }
+  host.innerHTML = periodCharts(a, view);
+  $$("[data-analytic]",host).forEach(el=>{
+    el.addEventListener("click",()=>openAnalyticsDetails(el.dataset.analytic));
+    el.addEventListener("keydown",event=>{
+      if(event.target===el && (event.key==="Enter" || event.key===" ")) {
+        event.preventDefault();
+        openAnalyticsDetails(el.dataset.analytic);
+      }
+    });
+  });
+}
+
+function stockLevelChart() {
+  // Partition by quantity only. Expiry and reorder alerts can overlap.
+  const total = state.dashboard.length;
+  const groups = [
+    ["above","สูงกว่าจุดสั่งซื้อ","#139b86"],
+    ["low","ถึงจุดสั่งซื้อ ยังมีของ","#f6ab36"],
+    ["critical","หมดสต๊อก","#f36271"],
+  ];
+  let end = 0;
+  const segments = [];
+  const legend = groups.map(([filter,label,color])=>{
+    const count = filteredDashboardRows(filter).length;
+    const share = total ? count/total*100 : 0;
+    if (count) {
+      segments.push(`${color} ${end}% ${end + share}%`);
+      end += share;
+    }
+    return `<button type="button" data-stock-level="${filter}">
+      <i style="background:${color}"></i>${label}<b>${count}</b><small>${total ? share.toFixed(1)+"%" : "—"}</small></button>`;
+  }).join("");
+  const fill = total ? "conic-gradient("+segments.join(",")+")" : "var(--line)";
+  return `<article class="analytics-card stock-levels">
+    <header><h3>ระดับสต๊อก</h3><button class="link-action" data-stock-level="all">ดูทั้งหมด</button></header>
+    <div class="levels-body">
+      <div class="stock-ring" style="background:${fill}"><div><strong>${total}</strong>รายการสินค้า</div></div>
+      <div class="level-key">${legend}</div>
+    </div>
+  </article>`;
+}
+
+function expiryOverview(rows) {
+  const buckets = ["หมดอายุ","<30 วัน","30–59 วัน","60–89 วัน"];
+  const colors = ["#e85566","#fa924c","#f5c54f","#6492ed"];
+  const byMachine = new Map();
+  for (const row of rows) {
+    const machine = row.machine || "ไม่ระบุเครื่อง";
+    if (!byMachine.has(machine)) byMachine.set(machine,{machine,total:0,counts:[0,0,0,0]});
+    const group = byMachine.get(machine);
+    group.total++;
+    group.counts[buckets.indexOf(row.bucket)]++;
+  }
+  const groups = [...byMachine.values()].sort((a,b)=>b.total-a.total);
+  const max = groups[0]?.total || 1;
+  const bars = groups.map(({machine,total,counts})=>{
+    const name = esc(machine);
+    const segments = counts.map((count,i)=>{
+      const title = `${name} · ${esc(buckets[i])} · ${count} Lot`;
+      return count ? `<button class="near-segment" data-near-machine="${name}" data-near-bucket="${esc(buckets[i])}"
+        title="${title}" aria-label="${title}" style="width:${count/max*100}%;background:${colors[i]}"></button>` : "";
+    }).join("");
+    return `<div class="analytics-bar">
+      <button class="near-machine" data-near-machine="${name}">${name}</button>
+      <div class="analytics-track">${segments}</div>
+      <button class="near-machine" data-near-machine="${name}" aria-label="ดู ${name} ทั้ง ${total} Lot">${total} Lot</button>
+    </div>`;
+  }).join("");
+  const legend = buckets.map((bucket,i)=>`<span><i style="background:${colors[i]}"></i>${esc(bucket)}</span>`).join("");
+  const soonest = rows.slice(0,5).map(row=>{
+    const days = row.days < 0 ? "หมดอายุแล้ว" : row.days === 0 ? "หมดอายุวันนี้" : `อีก ${Number(row.days)} วัน`;
+    const badge = row.days <= 0 ? "EXPIRED" : row.days < 30 ? "EXPIRING" : "PO_ISSUED";
+    return `<tr><td>${esc(row.name)}</td><td>${esc(row.machine || "ไม่ระบุเครื่อง")}</td><td>${esc(row.lot)}</td>
+      <td>${esc(formatDateOnly(row.expiry_date))}</td><td>${esc(row.quantity)} ${esc(row.unit)}</td>
+      <td><span class="badge ${badge}">${days}</span></td></tr>`;
+  }).join("");
+  return `<article class="analytics-card expiry-chart" data-analytic="near">
+    <header><h3 title="Near-Expiry Alerts">Lot หมดอายุและใกล้หมดอายุ</h3><button class="link-action" data-near-all>ดูทั้งหมด</button></header>
+    ${bars ? `<div class="expiry-key">${legend}</div><div class="expiry-bars">${bars}</div>` :
+      '<p class="chart-empty">ไม่มี Lot หมดอายุหรือเหลืออายุน้อยกว่า 90 วัน</p>'}
+  </article>` + (soonest ? `<article class="analytics-card expiry-priority">
+    <header><h3>Lot ที่ต้องติดตาม <small>เรียงตามวันหมดอายุ</small></h3>
+      <button class="link-action" data-near-all>ดูทั้งหมด ${rows.length} Lot</button></header>
+    <div class="table-wrap"><table><thead><tr><th>สินค้า</th><th>เครื่อง</th><th>Lot</th><th>วันหมดอายุ</th><th>คงเหลือ</th><th>สถานะ</th></tr></thead>
+      <tbody>${soonest}</tbody></table></div>
+  </article>` : "");
+}
+
+function periodCharts(a, view) {
+ const card=(key,title,sub,content)=>`<article class="analytics-card" tabindex="0" role="button" data-analytic="${key}"><h3>${title}</h3><p>${sub}</p>${content}</article>`;
  const pct=(n,d)=>d>0?(n/d*100).toFixed(1)+'%':'ไม่มีข้อมูล';
- const pie=(n,d,color)=>`<div class="pie-layout"><div class="analytics-pie" style="background:conic-gradient(${color} 0 ${d?n/d*100:0}%,#e7edf5 0 100%)"><span>${pct(n,d)}</span></div><div><strong>${n} / ${d} รายการ</strong><p>นับเฉพาะรายการที่เปิดใช้งาน</p></div></div>`;
- const card=(key,title,sub,content,price=false)=>{const group={stockout:'stock',reorder:'stock',near:'near',otif:'delivery',lead:'delivery',turnover:'finance',doh:'finance',wastage:'finance'}[key];if(state.dashboardPermissions&& !state.dashboardPermissions[group])return '';return `<article class="analytics-card${price?' price-only':''}" ${key==='near'?'':'tabindex="0" role="button"'} data-analytic="${key}"><h3>${title}</h3><p>${sub}</p>${content}</article>`;};
  const sum=(list,key)=>list.reduce((s,r)=>s+Number(r[key]||0),0);
+ const bars=(list,suffix='',color='#3b82f6',scale=null)=>{const max=scale||Math.max(...list.map(r=>r.value||0),1);return list.length?list.map(r=>`<div class="analytics-bar"><span>${esc(r.name)}</span><div class="analytics-track"><i style="width:${Math.max(0,Math.min(100,(r.value||0)/max*100))}%;background:${color}"></i></div><b>${r.value===null?'—':Number(r.value).toFixed(2)+suffix}</b></div>`).join(''):'<p>ยังไม่มีข้อมูล</p>';};
+ if (view==="finance") {
  const inventory=a.inventory||[],groups=new Map();for(const row of inventory){if(!groups.has(row.machine))groups.set(row.machine,[]);groups.get(row.machine).push(row);}
  const machines=[...groups].map(([name,list])=>{const average=sum(list,'average_value'),used=sum(list,'used_value');return {name,average,used,value:average>0?used/average:null};});
- const bars=(list,suffix='',color='#3b82f6',scale=null)=>{const max=scale||Math.max(...list.map(r=>r.value||0),1);return list.length?list.map(r=>`<div class="analytics-bar"><span>${esc(r.name)}</span><div class="analytics-track"><i style="width:${Math.max(0,Math.min(100,(r.value||0)/max*100))}%;background:${color}"></i></div><b>${r.value===null?'—':Number(r.value).toFixed(2)+suffix}</b></div>`).join(''):'<p>ยังไม่มีข้อมูล</p>';};
  const used=sum(inventory,'used_value'),closing=sum(inventory,'closing_value'),waste=sum(inventory,'wasted_value'),received=sum(inventory,'received_value');
- const due=a.deliveries.filter(d=>d.eligible),vendors=[...new Set(due.map(d=>d.vendor))].map(name=>{const list=due.filter(d=>d.vendor===name);return {name,value:100*list.filter(d=>d.on_time).length/list.length};});
- const leads=a.deliveries.filter(d=>d.complete&&d.issued_date&&d.received_date>=a.range.start&&d.received_date<=a.range.end&&d.lead_days>=0);
- const nearBuckets=['หมดอายุ','<30 วัน','30–59 วัน','60–89 วัน'],colors=['#be123c','#ef4444','#f59e0b','#3b82f6'];
  const reasons=['หมดอายุ','เสื่อมสภาพ / เสียหาย','อื่น ๆ'];
- const heatRows=[...groups].map(([name,list])=>({name,values:reasons.map(reason=>list.reduce((s,r)=>s+(r.reasons[reason]||0),0))}));
+ const heatRows=[...groups].map(([name,list])=>({name,values:reasons.map(reason=>list.reduce((s,r)=>s+(r.reasons?.[reason]||0),0))}));
  const maxWaste=Math.max(...heatRows.flatMap(r=>r.values),1);
  const heat=`<span>เครื่อง / สาเหตุ</span>${reasons.map(r=>`<span>${esc(r)}</span>`).join('')}`+heatRows.map(r=>`<span>${esc(r.name)}</span>${r.values.map(v=>`<span style="background:rgba(239,68,68,${.08+.6*Math.min(1,Math.max(0,v)/maxWaste)})"><b>${money(v)}</b></span>`).join('')}`).join('');
- const nearMachines=[...new Set(a.near.map(r=>r.machine||'ไม่ระบุเครื่อง'))];
- const maxLots=Math.max(...nearMachines.map(machine=>a.near.filter(r=>(r.machine||'ไม่ระบุเครื่อง')===machine).length),1);
- const stacked=nearMachines.map(machine=>{const list=a.near.filter(r=>(r.machine||'ไม่ระบุเครื่อง')===machine);return `<div class="analytics-bar"><button class="near-machine" data-near-machine="${esc(machine)}" aria-label="ดูสินค้าเครื่อง ${esc(machine)}">${esc(machine)}</button><div class="analytics-track" data-near-machine="${esc(machine)}">${nearBuckets.map((bucket,index)=>{const count=list.filter(r=>r.bucket===bucket).length;return count?`<button class="near-segment" data-near-machine="${esc(machine)}" data-near-bucket="${esc(bucket)}" title="${esc(machine)} · ${esc(bucket)}: ${count} Lot" aria-label="${esc(machine)} · ${esc(bucket)}: ${count} Lot" style="width:${count/maxLots*100}%;background:${colors[index]}"></button>`:'';}).join('')}</div><button class="near-machine" data-near-machine="${esc(machine)}" aria-label="ดูทั้งหมด ${list.length} Lot ของ ${esc(machine)}">${list.length} Lot</button></div>`;}).join('')||'<p>ไม่มี Lot ที่หมดอายุหรือใกล้หมดอายุภายใน 90 วัน</p>';
-
- const legend=nearBuckets.map((bucket,index)=>`<span style="color:${colors[index]}">● ${esc(bucket)}</span>`).join(' · ');
+ return card('turnover','อัตราหมุนเวียนสินค้า','มูลค่าใช้งานสุทธิ ÷ มูลค่าคงเหลือเฉลี่ย · แยกตามเครื่อง',bars(machines,' เท่า'))+
+ card('doh','จำนวนวันที่สต๊อกเพียงพอ','มูลค่าปลายงวด ÷ มูลค่าใช้งานเฉลี่ยต่อวัน',`<strong class="metric">${used>0?(closing/(used/a.range.days)).toFixed(1)+' วัน':'คำนวณไม่ได้'}</strong><p>อ้างอิงการใช้ ${a.range.days} วัน • เป้าหมายตัวอย่าง 30–45 วัน ปรับตาม Lead Time</p>`)+
+ card('wastage','อัตราการตัดทิ้ง','มูลค่าตัดทิ้งสุทธิ ÷ มูลค่าการสั่งซื้อในงบประมาณ',`<strong class="metric">${a.purchase_total===null?'รอระบุมูลค่าซื้อ':pct(waste,a.purchase_total)}</strong><p>เป้าหมาย &lt;1–2% • ฐานซื้อทั้งคลัง ${a.purchase_total===null?'ยังไม่ระบุ':money(a.purchase_total)+' บาท'} • มูลค่าตัดทิ้งตามตัวกรอง</p><div class="analytics-heat">${heat}</div><p>กำหนดฐานที่ปุ่ม “มูลค่าซื้อในงบประมาณ” • ยอดรับเข้าในช่วงนี้ ${money(received)} บาท</p>`);
+ }
+ const due=a.deliveries.filter(d=>d.eligible),vendors=[...new Set(due.map(d=>d.vendor))].map(name=>{const list=due.filter(d=>d.vendor===name);return {name,value:100*list.filter(d=>d.on_time).length/list.length};});
+ const leads=a.deliveries.filter(d=>d.complete&&d.issued_date&&d.received_date>=a.range.start&&d.received_date<=a.range.end&&d.lead_days>=0);
  const trendGroups=new Map();for(const l of leads){const month=l.received_date.slice(0,7);if(!trendGroups.has(month))trendGroups.set(month,[]);trendGroups.get(month).push(l.lead_days);}
  const trend=[...trendGroups].sort().map(([name,v])=>({name,value:v.reduce((s,n)=>s+n,0)/v.length})),maxLead=Math.max(...trend.map(r=>r.value),1);
  const points=trend.map((r,i)=>`${trend.length===1?150:20+i*260/(trend.length-1)},${95-r.value/maxLead*75}`).join(' ');
  const line=trend.length?`<svg class="analytics-trend" viewBox="0 0 300 120" role="img" aria-label="แนวโน้ม Lead Time รายเดือน"><polyline points="${points}" fill="none" stroke="#2563eb" stroke-width="3"/>${trend.map((r,i)=>{const x=trend.length===1?150:20+i*260/(trend.length-1),y=95-r.value/maxLead*75;return `<circle cx="${x}" cy="${y}" r="4" fill="#2563eb"/><text x="${x}" y="115" text-anchor="middle" font-size="9">${esc(r.name)}</text><text x="${x}" y="${y-8}" text-anchor="middle" font-size="10">${r.value.toFixed(1)}</text>`;}).join('')}</svg>`:'<p>ยังไม่มีรายการรับครบที่ระบุวันออก PO</p>';
- $('#analyticsPeriodNote').textContent=`ช่วงวิเคราะห์ ${a.range.start} ถึง ${a.range.end} (${a.range.days} วัน) • กรองตามเครื่องและคำค้นด้านบน`;
- $('#dashboardCharts').innerHTML=
- card('stockout','Stockout Rate','อัตรารายการสินค้าหมดสต๊อก ณ ปัจจุบัน',pie(empty,all,'#ef4444'))+
- card('reorder','Reorder Point Trigger','คงเหลือ ≤ ROP รวมรายการที่หมดสต๊อก',pie(rop,all,'#f59e0b'))+
- (a.inventory?card('turnover','Inventory Turnover Ratio','มูลค่าใช้งานสุทธิ ÷ มูลค่าคงเหลือเฉลี่ย · แยกตามเครื่อง',bars(machines,' เท่า'),true)+
- card('doh','Days On Hand','มูลค่าปลายงวด ÷ มูลค่าใช้งานเฉลี่ยต่อวัน',`<strong class="metric">${used>0?(closing/(used/a.range.days)).toFixed(1)+' วัน':'คำนวณไม่ได้'}</strong><p>อ้างอิงการใช้ ${a.range.days} วัน • เป้าหมายตัวอย่าง 30–45 วัน ปรับตาม Lead Time</p>`,true)+
- card('wastage','Wastage Rate','มูลค่าตัดทิ้งสุทธิ ÷ มูลค่าการสั่งซื้อในงบประมาณ',`<strong class="metric">${a.purchase_total===null?'รอระบุมูลค่าซื้อ':pct(waste,a.purchase_total)}</strong><p>เป้าหมาย &lt;1–2% • ฐานซื้อทั้งคลัง ${a.purchase_total===null?'ยังไม่ระบุ':money(a.purchase_total)+' บาท'} • มูลค่าตัดทิ้งตามตัวกรอง</p><div class="analytics-heat">${heat}</div><p>กำหนดฐานที่ปุ่ม “มูลค่าซื้อในงบประมาณ” • ยอดรับเข้าในช่วงนี้ ${money(received)} บาท</p>`,true):'')+
- card('near','Near-Expiry Alerts','FEFO · จำนวน Lot / รายการ แยกกลุ่มวันแบบไม่ซ้ำกัน',stacked+`<p>${legend}</p>`+'<p>คลิกชื่อเครื่องเพื่อดูทุก Lot หรือคลิกช่วงสีเพื่อดูเฉพาะกลุ่มวันหมดอายุ</p><button type="button" data-near-all>ดูทุกเครื่อง / ยี่ห้อ</button>')+
- card('otif','On-Time In-Full','สัดส่วนเอกสารที่รับครบภายในวันนัดส่ง · แยก Vendor',bars(vendors,'%', '#10b981',100)+`<p>ฐาน ${due.length} คู่เอกสาร/Vendor ที่ออกในช่วงและถึงวันนัดส่งแล้ว • ไม่รวมเอกสารที่ยังไม่ได้ระบุวันที่</p>`)+
- card('lead','Average Lead Time','วันรับครบจริง − วันออก PO · เฉลี่ยต่อเอกสาร/Vendor',`<strong class="metric">${leads.length?(sum(leads,'lead_days')/leads.length).toFixed(1)+' วัน':'ไม่มีข้อมูล'}</strong>${line}<p>จัดกลุ่มแนวโน้มตามเดือนที่รับครบ • คลิกเพื่อบันทึกวันออก PO / นัดส่ง</p>`);
- if(state.dashboardPermissions&& !Object.values(state.dashboardPermissions).some(Boolean))$('#dashboardCharts').innerHTML='<p class="panel">ผู้ดูแลยังไม่ได้อนุญาตข้อมูล Dashboard สำหรับ Role ของคุณ</p>';
- $$('[data-analytic]').forEach(el=>{el.addEventListener('click',event=>{const drill=event.target.closest('[data-near-machine]');if(el.dataset.analytic==='near'&&drill){openAnalyticsDetails('near',{machine:drill.dataset.nearMachine,bucket:drill.dataset.nearBucket});return;}openAnalyticsDetails(el.dataset.analytic);});el.addEventListener('keydown',e=>{if(e.target!==el)return;if(e.key==='Enter'||e.key===' '){e.preventDefault();openAnalyticsDetails(el.dataset.analytic);}});});
+ return card('otif','ส่งครบตรงเวลา (OTIF)','สัดส่วนเอกสารที่รับครบภายในวันนัดส่ง · แยกตามผู้ขาย',bars(vendors,'%', '#10b981',100)+`<p>ฐาน ${due.length} คู่เอกสาร/Vendor ที่ออกในช่วงและถึงวันนัดส่งแล้ว • ไม่รวมเอกสารที่ยังไม่ได้ระบุวันที่</p>`)+
+ card('lead','เวลารอรับสินค้าเฉลี่ย','วันรับครบจริง − วันออก PO · เฉลี่ยต่อเอกสาร/Vendor',`<strong class="metric">${leads.length?(sum(leads,'lead_days')/leads.length).toFixed(1)+' วัน':'ไม่มีข้อมูล'}</strong>${line}<p>จัดกลุ่มแนวโน้มตามเดือนที่รับครบ • คลิกเพื่อบันทึกวันออก PO / นัดส่ง</p>`);
 }
 function openAnalyticsDetails(key,filter={}){
- if(key==='stockout'||key==='reorder'){state.dashboardCardFilter=key==='stockout'?'critical':'reorder';renderDashboardCardFilterState();renderDashboardTable();$('#dashboardStockDialog').showModal();return;}
  const a=state.analytics;let rows,columns,title;
  if(key==='near'){title='สินค้าใกล้หมดอายุ / หมดอายุ'+(filter.machine?' · '+filter.machine:' · ทุกเครื่อง / ยี่ห้อ')+(filter.bucket?' · '+filter.bucket:'')+' (FEFO)';rows=nearExpiryRows(a.near,filter);columns=[['name','สินค้า'],['machine','เครื่อง'],['lot','Lot'],['expiry_date','หมดอายุ'],['days','วันคงเหลือ'],['bucket','กลุ่ม'],['quantity','จำนวน'],['unit','หน่วย']];}
  else if(key==='otif'||key==='lead'){

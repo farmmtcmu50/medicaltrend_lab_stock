@@ -230,6 +230,95 @@ test('dashboard only renders analytics cards granted to the role',async()=>{
  assert.match(vm.runInContext("$('#dashboardCharts').innerHTML",context),/ยังไม่ได้อนุญาต/);
 });
 
+test('dashboard stock groups partition products, and reopening an alert preserves its exact rows',async()=>{
+ const {context}=await workflowContext();
+ vm.runInContext(`
+   state.dashboard=[
+     {name:'A',qty_sub:0,reorder_point_sub:0,status:'CRITICAL'},
+     {name:'B',qty_sub:2,reorder_point_sub:2,status:'EXPIRED'},
+     {name:'C',qty_sub:5,reorder_point_sub:2,status:'EXPIRING'},
+     {name:'D',qty_sub:20,reorder_point_sub:5,status:'OK'}
+   ];
+   renderDashboardTable=()=>{};
+   $('#dashboardStockDialog').showModal=()=>{};
+ `,context);
+ const rows=filter=>vm.runInContext(`filteredDashboardRows(${JSON.stringify(filter)}).map(r=>r.name).join('')`,context);
+ assert.equal(rows('critical'),'A');
+ assert.equal(rows('low'),'B');
+ assert.equal(rows('above'),'CD');
+ assert.equal(rows('aging'),'BC');
+ for(let i=0;i<2;i++){
+   vm.runInContext("setDashboardCardFilter('reorder')",context);
+   assert.equal(rows(),'AB');
+ }
+});
+
+test('dashboard falls back to a permitted view and keeps finance columns out of staff details',async()=>{
+ const {context}=await workflowContext();
+ vm.runInContext(`
+   state.analytics={range:{start:'2026-11-01',end:'2026-11-15',days:15},near:[],deliveries:[],inventory:[],purchase_total:null};
+   state.dashboardPermissions={finance:true,stock:true,delivery:true};
+   state.dashboardView='finance';
+   state.user.role='admin';
+   renderAnalytics();
+ `,context);
+ assert.equal(vm.runInContext("$('#financeTiles').hidden",context),false);
+ assert.equal(vm.runInContext("$('#analysisControls').hidden",context),false);
+ vm.runInContext("state.user.role='staff';renderAnalytics()",context);
+ assert.equal(vm.runInContext('state.dashboardView',context),'stock');
+ assert.equal(vm.runInContext("$('#financeTiles').hidden && $('#analysisControls').hidden",context),true);
+ assert.equal(vm.runInContext('dashboardVisibleColumns().some(([key])=>priceColumnKeys.has(key))',context),false);
+ vm.runInContext('state.dashboardPermissions.stock=false;renderAnalytics()',context);
+ assert.equal(vm.runInContext('state.dashboardView',context),'delivery');
+ assert.equal(vm.runInContext("$('#analysisControls').hidden",context),false);
+ assert.doesNotMatch(vm.runInContext("$('#dashboardCharts').innerHTML",context),/stock-levels|turnover|wastage/);
+});
+
+test('a rejected custom reporting period cannot block later stock refreshes',async()=>{
+ const {context}=await workflowContext();
+ context.URLSearchParams=URLSearchParams;
+ context.paths=[];
+ vm.runInContext(`
+   $('#dashboardSearch').value=$('#dashboardMachineFilter').value='';
+   renderAnalytics=renderMachineFilter=renderDashboardColumns=renderDashboardTable=()=>{};
+   api=async path=>{
+     paths.push(path);
+     if(path.includes('period=custom'))throw new Error('invalid date');
+     return {permissions:{stock:true},rows:[]};
+   };
+ `,context);
+ await vm.runInContext("refreshDashboard({period:'quarter'})",context);
+ await assert.rejects(vm.runInContext("refreshDashboard({period:'custom',start:'2026-12-31',end:'2026-12-01'})",context),/invalid date/);
+ await vm.runInContext("refreshDashboard()",context);
+ assert.match(context.paths.at(-1),/period=quarter/);
+});
+
+test('menu search includes collapsed links but excludes disabled features and restricted pages',async()=>{
+ const {context}=await workflowContext();
+ vm.runInContext(`
+   const link=(tab,label,hidden=false,restricted=false)=>({
+     dataset:{tab},textContent:label,hidden,classList:{contains:()=>restricted},
+     closest:()=>({querySelector:()=>({textContent:'รายงาน'})})
+   });
+   document.querySelectorAll=()=>[link('executive','Executive Summary',false,true),
+     link('quality','ทวนสอบ Lot',true),link('inventory-report','สินค้าคงเหลือ')];
+ `,context);
+ assert.equal(vm.runInContext("menuEntries('').map(m=>m.tab).join(',')",context),'inventory-report');
+ assert.equal(vm.runInContext("menuEntries('รายงาน STOCK')[0].tab",context),'inventory-report');
+ assert.equal(vm.runInContext("menuEntries('executive').length",context),0);
+});
+
+test('expiry preview limits the list to five lots and escapes the names in the chart',async()=>{
+ const {context}=await workflowContext();
+ const html=vm.runInContext(`expiryOverview(Array.from({length:7},(_,i)=>({
+   machine:'<Lab>',name:'Product '+i,lot:'Lot '+i,expiry_date:'2026-11-10',quantity:2,unit:'BOX',days:i,bucket:'<30 วัน'
+ })))`,context);
+ assert.match(html,/ดูทั้งหมด 7 Lot/);
+ assert.match(html,/Product 4/);
+ assert.match(html,/&lt;Lab&gt;/);
+ assert.doesNotMatch(html,/Product 5|<Lab>/);
+});
+
 test('backup downloads reject login pages, HTTP failures and incomplete JSON instead of reporting success',async()=>{
  const {context}=await workflowContext();
  context.response={ok:true,headers:{get:()=> 'text/html'}};context.fetch=async()=>context.response;
