@@ -208,6 +208,13 @@ test('staff can submit counts but cannot approve or reverse; full backup restore
  const submitted=await wfPost('/api/stock-counts',{item_id:workflowItem,lot:'STAFF',expiry_date:'2029-01-01',counted_qty:1,reason:'นับโดยเจ้าหน้าที่'},staff);assert.equal(submitted.status,200);
  assert.equal((await wfPost('/api/stock-counts/'+submitted.data.count_id+'/approve',{},staff)).status,403);
  assert.equal((await wfPost('/api/operations/'+receiptOperation+'/reverse',{reason:'เจ้าหน้าที่ลองย้อน'},staff)).status,403);
+ const cancel='/api/stock-counts/'+submitted.data.count_id+'/cancel';
+ assert.equal((await wfPost(cancel,{reason:'นับผิดหน่วย'},staff)).status,403);
+ assert.equal((await wfPost(cancel,{reason:'นับผิดหน่วย'})).status,200);
+ const list=await tenantRequest('tenant-a','/api/stock-counts',{cookie:staff});
+ const draft=list.data.rows.find(r=>r.count_id===submitted.data.count_id);
+ assert.equal(draft.status,'CANCELLED');
+ assert.ok(!('reason' in draft || 'undo_reason' in draft || 'snapshot_signature' in draft));
  const cookie=await wfAuth(),backup=await tenantRequest('tenant-a','/api/backup',{cookie});assert.ok(backup.data.tables.stock_operations.length>0);
  const restore=await tenantRequest('tenant-a','/api/restore',{method:'POST',cookie,body:backup.data});assert.equal(restore.status,200,JSON.stringify(restore.data));
  assert.equal((await aDb.prepare('SELECT reversed_by FROM stock_operations WHERE operation_id=?').bind(receiptOperation).first()).reversed_by.length>0,true);
@@ -233,6 +240,108 @@ test('concurrent count approval commits once, unchanged counts are reversible an
  const confirmed=await wfPost('/api/stock-counts/'+same.data.count_id+'/approve');assert.equal(confirmed.status,200);assert.equal(confirmed.data.difference,0);
  assert.equal((await wfPost('/api/operations/'+confirmed.data.operation_id+'/reverse',{reason:'ยืนยันผิดใบตรวจนับ'})).status,200);
  assert.equal((await wfPost('/api/receive',{item_id:workflowItem,quantity:1,lot:'INVALID',expiry_date:'2030-13-01'})).status,400);
+});
+
+test('admin cancels a pending 30 to 1 count without a movement and can submit a fresh count',async()=>{
+ const cookie=await wfAuth(),base={item_id:workflowItem,lot:'COUNT-30',expiry_date:'2030-08-20'};
+ const receive=await wfPost('/api/receive',{...base,quantity:6,unit_mode:'main',sticker_mode:'main'});
+ assert.equal(receive.data.total_sub,30);
+ const units=async()=> (await aDb.prepare('SELECT barcode,parent_barcode,status,last_operation FROM stock_units WHERE item_id=? AND lot=? ORDER BY barcode').bind(workflowItem,base.lot).all()).results;
+ const before=await units();
+ const draft=await wfPost('/api/stock-counts',{...base,counted_qty:1,reason:'นับประจำปี'});
+ assert.equal(draft.data.difference,-29);
+ const path='/api/stock-counts/'+draft.data.count_id;
+ const body={request_id:randomUUID(),reason:'คีย์จำนวนผิด'};
+ assert.equal((await wfPost(path+'/cancel',{reason:'   '})).status,400);
+ const cancelled=await wfPost(path+'/cancel',body);
+ assert.equal(cancelled.status,200,JSON.stringify(cancelled.data));
+ assert.equal((await wfPost(path+'/cancel',body)).data.replayed,true);
+ assert.equal((await wfPost(path+'/approve')).status,409);
+ assert.equal((await wfPost(path+'/cancel',{reason:'ยกเลิกอีกครั้ง'})).status,409);
+ const counts=await tenantRequest('tenant-a','/api/stock-counts',{cookie});
+ const row=counts.data.rows.find(c=>c.count_id===draft.data.count_id);
+ assert.equal(row.status,'CANCELLED');
+ assert.equal(row.undone_by,'admin');
+ assert.equal(row.undo_reason,body.reason);
+ assert.equal(row.reason,'นับประจำปี');
+ assert.equal(row.approved_by,'');
+ assert.equal((await aDb.prepare('SELECT COUNT(*) n FROM movements WHERE item_id=? AND lot=?').bind(workflowItem,base.lot).first()).n,1);
+ assert.deepEqual(await units(),before);
+ const audit=await aDb.prepare("SELECT details FROM audit_logs WHERE target_id=? AND action='COUNT_CANCEL'").bind(cancelled.data.operation_id).first();
+ assert.equal(JSON.parse(audit.details).countId,draft.data.count_id);
+ const history=await tenantRequest('tenant-a','/api/operations',{cookie});
+ assert.equal(history.data.rows.find(o=>o.operation_id===cancelled.data.operation_id).lot,base.lot);
+ const corrected=await wfPost('/api/stock-counts',{...base,counted_qty:30,reason:'ตรวจนับซ้ำ'});
+ assert.equal(corrected.data.difference,0);
+ assert.equal((await wfPost('/api/stock-counts/'+corrected.data.count_id+'/cancel',body)).status,409);
+ assert.equal((await wfPost('/api/stock-counts/'+corrected.data.count_id+'/approve')).status,200);
+ assert.deepEqual(await units(),before);
+});
+
+test('undoing an approved 30 to 1 count restores the exact 29 QR codes only once',async()=>{
+ const base={item_id:workflowItem,lot:'COUNT-RESTORE-29',expiry_date:'2030-08-20'};
+ const receive=await wfPost('/api/receive',{...base,quantity:6,unit_mode:'main',sticker_mode:'main'});
+ assert.equal(receive.data.total_sub,30);
+ const units=async()=> (await aDb.prepare("SELECT barcode,parent_barcode FROM stock_units WHERE item_id=? AND lot=? AND status='IN_STOCK' ORDER BY barcode").bind(workflowItem,base.lot).all()).results;
+ const before=await units();
+ const draft=await wfPost('/api/stock-counts',{...base,counted_qty:1,reason:'ตรวจนับประจำปี'});
+ const approved=await wfPost('/api/stock-counts/'+draft.data.count_id+'/approve');
+ assert.equal(approved.data.difference,-29);
+ assert.equal((await units()).length,1);
+ const path='/api/operations/'+approved.data.operation_id+'/reverse';
+ const body={reason:'บันทึกผิดหน่วย',request_id:randomUUID()};
+ const undo=await wfPost(path,body);
+ assert.equal(undo.status,200,JSON.stringify(undo.data));
+ assert.equal((await wfPost(path,body)).data.replayed,true);
+ assert.equal((await wfPost('/api/operations/'+receive.data.operation_id+'/reverse',body)).status,409);
+ const movement=await aDb.prepare('SELECT lot,quantity_sub FROM movements WHERE movement_id=?').bind(undo.data.operation_id).first();
+ assert.deepEqual(movement,{lot:base.lot,quantity_sub:29});
+ assert.deepEqual(await units(),before);
+});
+
+test('stock count cancellation and approval are mutually exclusive even with concurrent requests',async()=>{
+ const draft=await wfPost('/api/stock-counts',{item_id:workflowItem,lot:'COUNT-RACE-CANCEL',expiry_date:'2030-01-01',counted_qty:2,reason:'นับทดสอบ'});
+ const path='/api/stock-counts/'+draft.data.count_id;
+ const [cancel,approve]=await Promise.all([wfPost(path+'/cancel',{reason:'กรอกผิด'}),wfPost(path+'/approve')]);
+ assert.deepEqual([cancel.status,approve.status].sort(),[200,409]);
+ const row=await aDb.prepare('SELECT status,operation_id FROM stock_counts WHERE count_id=?').bind(draft.data.count_id).first();
+ assert.equal(row.status,cancel.status===200?'CANCELLED':'APPROVED');
+ assert.equal(row.operation_id,(cancel.status===200?cancel:approve).data.operation_id);
+ assert.equal((await aDb.prepare("SELECT COUNT(*) n FROM stock_units WHERE lot='COUNT-RACE-CANCEL'").first()).n,cancel.status===200?0:2);
+});
+
+test('reversing a stock count restores the affected package and QR, but never overwrites a newer count or usage',async()=>{
+ const cookie=await wfAuth(),base={item_id:workflowItem,lot:'COUNT-UNDO',expiry_date:'2030-03-20'};
+ const adjust=async qty=>{
+  const draft=await wfPost('/api/stock-counts',{...base,counted_qty:qty,reason:'ตรวจนับ'});
+  const path='/api/stock-counts/'+draft.data.count_id;
+  const approved=await wfPost(path+'/approve');
+  assert.equal(approved.status,200,JSON.stringify(approved.data));
+  assert.equal((await wfPost(path+'/cancel',{reason:'ยกเลิกผิดขั้นตอน'})).status,409);
+  return approved.data;
+ };
+ const reverse=op=>wfPost('/api/operations/'+op.operation_id+'/reverse',{reason:'นับผิดจำนวน'});
+ const receipt=await wfPost('/api/receive',{...base,quantity:1,unit_mode:'main',sticker_mode:'main'});
+ const pack=receipt.data.labels[0].code;
+ const packageStatus=async()=> (await aDb.prepare('SELECT status FROM package_barcodes WHERE package_barcode=?').bind(pack).first()).status;
+ const removed=await adjust(0);
+ assert.equal(await packageStatus(),'USED');
+ const added=await adjust(2);
+ assert.equal((await reverse(removed)).status,409);
+ const reversed=await reverse(added);
+ assert.equal(reversed.status,200);
+ const movement=await aDb.prepare('SELECT lot,quantity_sub FROM movements WHERE movement_id=?').bind(reversed.data.operation_id).first();
+ assert.deepEqual(movement,{lot:base.lot,quantity_sub:-2});
+ assert.equal((await reverse(added)).status,409);
+ assert.equal((await reverse(removed)).status,200);
+ assert.equal(await packageStatus(),'IN_STOCK');
+ assert.equal((await aDb.prepare("SELECT COUNT(*) n FROM stock_units WHERE parent_barcode=? AND status='IN_STOCK'").bind(pack).first()).n,5);
+ const rows=(await tenantRequest('tenant-a','/api/stock-counts',{cookie})).data.rows;
+ assert.equal(rows.find(r=>r.count_id===added.count_id).reversed_by,reversed.data.operation_id);
+ const more=await adjust(7);
+ assert.equal((await wfPost('/api/consume',{barcode:more.labels[0].code,confirm_fefo:true})).status,200);
+ assert.equal((await reverse(more)).status,409);
+ assert.equal((await aDb.prepare("SELECT COUNT(*) n FROM stock_units WHERE lot=? AND status='IN_STOCK'").bind(base.lot).first()).n,6);
 });
 
 test('dashboard aggregates analytics, enforces delivery date permissions and preserves terms in backup',async()=>{

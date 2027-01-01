@@ -1297,6 +1297,28 @@ th[data-key="select"] { width:44px; min-width:44px; }
 .pr-help ol { margin:0; padding-left:20px; }
 .pr-help li { padding:3px 0; }
 #reportForm { align-items:end; }
+#countsTable .count-actions { display:flex; gap:6px; }
+#countsTable .count-actions button { white-space:nowrap; margin:0; }
+#countsTable small { display:block; margin-top:3px; color:var(--muted); font-size:12px; font-weight:400; overflow-wrap:anywhere; white-space:normal; }
+#countsTable td[data-key="actions"] { width:1%; }
+#countsTable td[data-key="status"] { max-width:180px; }
+#countsTable td[data-key="lot"] { min-width:93px; overflow-wrap:anywhere; }
+#countsTable details { margin-top:4px; font-size:12px; white-space:normal; overflow-wrap:anywhere; }
+#countsTable summary { color:var(--primary-dark); cursor:pointer; }
+#countUndoDialog h3, #countUndoDialog p, .count-preview, .count-preview dd { margin:0; }
+#countUndoDialog h3 { font-size:21px; }
+#countUndoDialog textarea { min-height:72px; }
+.count-preview { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; text-align:center; }
+.count-preview div { padding:10px 4px; background:var(--panel-soft); border-radius:9px; }
+.count-preview dt { font-size:13px; color:var(--muted); }
+.count-preview dd { font-size:20px; font-weight:700; overflow-wrap:anywhere; }
+#countUndoImpact { padding:12px; background:#fff6dc; border-radius:9px; color:var(--warn); }
+#countUndoError { color:var(--danger); }
+@media(max-width:640px) {
+  #countsTable td[data-key="actions"] { width:auto; }
+  #countsTable .count-actions { flex-wrap:wrap; }
+  #countsTable .count-actions button { flex:1 0 auto; font-size:14px; padding:8px; }
+}
 #reports > .subnav { border-radius:var(--radius) var(--radius) 0 0; border-bottom:0; margin-bottom:0; padding:12px 16px; gap:4px; }
 #reports > .subnav button { border:0; padding:7px 12px; font-size:14px; color:#41526c; box-shadow:none; }
 #reports > .subnav .active { color:var(--primary-dark); background:var(--blue-soft); }
@@ -1330,6 +1352,10 @@ td button:is([data-receive-item],[data-manual-consume],[data-reprint-one],[data-
 }
 @media(min-width:641px) {
   .tab > .table-wrap td, #prRequestsTable td { padding:9px 11px; }
+  #countsTable :is(th,td) { padding:10px 7px; }
+  #countsTable td[data-key="reagent_name"] { min-width:130px; }
+  #countsTable td[data-key="created_at"] { min-width:100px; max-width:150px; white-space:normal; }
+  #countsTable td:is([data-key="counted_qty"],[data-key="system_qty"],[data-key="difference"],[data-key="unit"]) { min-width:57px; }
   .tab > .table-wrap button, #prRequestsTable button { min-height:34px; padding:6px 10px; font-size:13px; margin:0; }
   #prRequestsTable .pr-number-link, #prArchiveTable .pr-number-link { padding:0; font-size:13px; white-space:nowrap; }
   #prRequestsTable th, #prRequestsTable td { padding-inline:8px; }

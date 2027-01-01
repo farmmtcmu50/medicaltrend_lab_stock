@@ -107,6 +107,7 @@ async function api(request, env) {
   if(method==='POST'&&path==='/item-lots/edit')return json(await flow.editLot(await readBody(request)));
   if (method === "GET" && path === "/stock-counts/lots") return json(await flow.lots(url.searchParams.get('item_id')||''));
   if (method === "POST" && path === "/stock-counts") return json(await flow.createCount(await readBody(request)));
+  if (method === "POST" && /^\/stock-counts\/[^/]+\/cancel$/.test(path)) return json(await flow.cancelCount(await readBody(request),path.split('/')[2]));
   if (method === "POST" && /^\/stock-counts\/[^/]+\/approve$/.test(path)) return json(await flow.approveCount(await readBody(request),path.split('/')[2]));
   if (method === "GET" && path === "/me") return json({ ok: true, user: publicUser(user), features: {iso_receipt_capture:env.ISO_RECEIPT_CAPTURE==='1'||qualityEnabled(env),iso_quality:qualityEnabled(env),iso_quality_enforced:qualityEnforced(env)},quality_permissions:await qualityPermissions(env,user), auth: env.ACCESS_EMAIL ? "access" : "password" });
   if (env.TENANT_ID && method === "PUT" && path === "/me/password") return changeOwnPassword(request, env, user);

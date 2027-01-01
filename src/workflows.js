@@ -21,20 +21,26 @@ export function stockWorkflow(env,user,helpers){
  const admin=()=>{if(user.role!=='admin')throw fail('เฉพาะผู้ดูแลระบบ',403);};
  const guard=(id,condition,...args)=>query(`INSERT INTO workflow_guards(operation_id,ok) VALUES (?,CASE WHEN (${condition}) THEN 1 ELSE 0 END)`,id,...args);
  const audit=(id,action,details)=>query(`INSERT INTO audit_logs(audit_id,timestamp,username,action,target_type,target_id,result,details) VALUES (?,?,?,?,'stock_operation',?,'SUCCESS',?)`,uid('AUD'),timestamp(),user.username,action,id,JSON.stringify(details));
- async function begin(body,kind){
+ async function begin(body,kind,target){
   const requestId=body.request_id || uid('legacy');
   if(typeof requestId!=='string'||requestId.length>150)throw fail('รหัสคำขอไม่ถูกต้อง');
   const payloadHash=await hash({body,kind,username:user.username});
   const old=await query('SELECT * FROM stock_operations WHERE request_id=?',requestId).first();
-  if(old){if(old.payload_hash!==payloadHash||old.username!==user.username)throw fail('รหัสคำขอนี้ถูกใช้กับข้อมูลอื่นแล้ว',409);return {replay:{...publicResult(JSON.parse(old.response_json)),replayed:true}};}
-  return {id:uid('OP'),requestId,payloadHash,kind};
+  if(old){
+   const result=JSON.parse(old.response_json);
+   if(old.payload_hash!==payloadHash||old.username!==user.username||
+      (target && Object.entries(target).some(([key,value])=>result[key]!==value)))
+    throw fail('รหัสคำขอนี้ถูกใช้กับข้อมูลอื่นแล้ว',409);
+   return {replay:{...publicResult(result),replayed:true}};
+  }
+  return {id:uid('OP'),requestId,payloadHash,kind,target};
  }
  async function commit(op,body,statements,result,extra={}){
   const response={ok:true,...result,operation_id:op.id,request_id:op.requestId};
   const record=query(`INSERT INTO stock_operations(operation_id,request_id,username,kind,created_at,item_id,reason,payload_hash,response_json,reverses_id,pr_line_id,pr_quantity) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,op.id,op.requestId,user.username,op.kind,timestamp(),extra.itemId||'',extra.reason||'',op.payloadHash,JSON.stringify(response),extra.reverses||null,extra.prLine||null,extra.prQty||0);
   try{await db.batch([record,...statements,audit(op.id,op.kind,{reason:extra.reason||'',...extra}),query('DELETE FROM workflow_guards WHERE operation_id=?',op.id)]);}
   catch(error){
-   const replay=await begin(body,op.kind);if(replay.replay)return replay.replay;
+   const replay=await begin(body,op.kind,op.target);if(replay.replay)return replay.replay;
    if(/CHECK|UNIQUE|FOREIGN KEY/.test(error.message))throw fail('ข้อมูลสต๊อกหรือเอกสารเปลี่ยนระหว่างทำรายการ กรุณารีเฟรชและตรวจยอดก่อนลองใหม่',409);
    throw error;
   }
@@ -43,8 +49,9 @@ export function stockWorkflow(env,user,helpers){
  function movement(id,kind,item,lot,qty,note,barcodes){return query(`INSERT INTO movements(movement_id,timestamp,type,barcode,item_id,reagent_name,lot,quantity_sub,operator_note,operator_username,unit) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,id,timestamp(),kind,barcodes.join(','),item.item_id,item.reagent_name,lot,qty,note,user.username,item.sub_unit||item.main_unit||'');}
  function remember(id,row,status){return query('INSERT INTO stock_operation_units(operation_id,barcode,before_json,after_status) VALUES (?,?,?,?)',id,row.barcode,row.before===null?null:JSON.stringify(row),status);}
  function validateUnits(id,units){return units.map(row=>guard(id,`EXISTS(SELECT 1 FROM stock_units WHERE barcode=? AND status=? AND last_operation=?)`,row.barcode,row.status,row.last_operation||''));}
- const snapshotSql=`SELECT COALESCE(group_concat(barcode || ':' || last_operation,'|'),'') AS signature FROM (SELECT barcode,last_operation FROM stock_units WHERE item_id=? AND lot=? AND expiry_date=? AND status='IN_STOCK' ORDER BY barcode)`;
- async function snapshot(itemId,lot,expiry){return (await query(snapshotSql,itemId,lot,expiry).first()).signature;}
+ const snapshotSql=`SELECT COALESCE(group_concat(barcode || ':' || last_operation,'|'),'') AS signature,COUNT(*) AS quantity FROM (SELECT barcode,last_operation FROM stock_units WHERE item_id=? AND lot=? AND expiry_date=? AND status='IN_STOCK' ORDER BY barcode)`;
+ const snapshot=(itemId,lot,expiry)=>query(snapshotSql,itemId,lot,expiry).first();
+ const unchanged=(id,itemId,lot,expiry,signature,quantity)=>guard(id,`EXISTS(SELECT 1 FROM (${snapshotSql}) WHERE signature=? AND quantity=?)`,itemId,lot,expiry,signature,quantity);
  async function activeItem(id){const item=await helpers.getActiveItem(env,id);return Number(item.has_sub_unit)===0?{...item,sub_unit:item.main_unit,sub_per_main:1}:item;}
  function newUnits(op,item,qty,lot,expiry,note){
   const rows=Array.from({length:qty},()=>({barcode:uid('QR'),item_id:item.item_id,reagent_name:item.reagent_name,lot,expiry_date:expiry,machine:item.machine,sub_unit:item.sub_unit,status:'IN_STOCK',received_at:timestamp(),note,parent_barcode:'',received_by:user.username,last_operation:op.id,supplier_id:item.supplier_id,supplier_verified:op.kind==='RECEIVE'?1:0,before:null}));
@@ -64,7 +71,10 @@ export function stockWorkflow(env,user,helpers){
   },
   async history(request){
    const params=new URL(request.url).searchParams, [cursor,cursorId]=(params.get('before')||'9999|').split('|');
-   const rows=await query(`SELECT o.operation_id,o.request_id,o.username,o.kind,o.created_at,o.item_id,o.reason,o.reverses_id,o.reversed_by,COALESCE((SELECT lot FROM movements m WHERE m.movement_id=o.operation_id),'') AS lot,CASE WHEN o.kind='RECEIVE' THEN json_extract(o.response_json,'$.labels[0].expiry') END AS received_expiry,
+   const rows=await query(`SELECT o.operation_id,o.request_id,o.username,o.kind,o.created_at,o.item_id,o.reason,o.reverses_id,o.reversed_by,
+    CASE WHEN o.kind IN ('COUNT_DRAFT','COUNT_CANCEL') THEN (SELECT lot FROM stock_counts WHERE count_id=json_extract(o.response_json,'$.count_id'))
+         ELSE COALESCE((SELECT lot FROM movements m WHERE m.movement_id=o.operation_id),'') END AS lot,
+    CASE WHEN o.kind='RECEIVE' THEN json_extract(o.response_json,'$.labels[0].expiry') END AS received_expiry,
     date(o.created_at,'+7 hours') AS receipt_date,i.reagent_name,i.sub_unit AS unit,(SELECT COUNT(*) FROM stock_operation_units u WHERE u.operation_id=o.operation_id) AS quantity FROM stock_operations o LEFT JOIN items i ON i.item_id=o.item_id WHERE (o.created_at<? OR (o.created_at=? AND o.operation_id<?)) ORDER BY o.created_at DESC,o.operation_id DESC LIMIT 100`,cursor,cursor,cursorId||'').all();
    const history = rows.results.map(row=>{
     const shelf = row.kind==='RECEIVE' ? receiptShelfLife(row.received_expiry,row.receipt_date) : {days:null,grade:null,date_issue:null};
@@ -78,12 +88,11 @@ export function stockWorkflow(env,user,helpers){
    const itemId=String(body.item_id||''),lot=String(body.lot||''),expiry=date(body.expiry_date),qty=integer(body.quantity,'จำนวนตัดทิ้ง'),why='หมดอายุ: '+reason(body.reason);
    if(expiry>=timestamp().slice(0,10))throw fail('รายการนี้ยังไม่หมดอายุ ไม่สามารถตัดทิ้งจากหน้าหมดอายุได้');
    const item=await query('SELECT * FROM items WHERE item_id=?',itemId).first();if(!item)throw fail('ไม่พบรายการสินค้า',404);
-   const signature=await snapshot(itemId,lot,expiry);
-   const count=Number((await query("SELECT COUNT(*) n FROM stock_units WHERE item_id=? AND lot=? AND expiry_date=? AND status='IN_STOCK'",itemId,lot,expiry).first()).n);
+   const {signature,quantity:count}=await snapshot(itemId,lot,expiry);
    if(!count||count!==Number(body.expected_count)||qty>count)throw fail('ยอดคงเหลือเปลี่ยนไป กรุณาเปิดรายการใหม่และตรวจจำนวนก่อนตัดทิ้ง',409);
    const units=(await query("SELECT * FROM stock_units WHERE item_id=? AND lot=? AND expiry_date=? AND status='IN_STOCK' ORDER BY barcode LIMIT ?",itemId,lot,expiry,qty).all()).results;
    if(units.length!==qty)throw fail('ยอดคงเหลือเปลี่ยนไป กรุณาเปิดรายการใหม่',409);
-   const batch=[guard(op.id,`(${snapshotSql})=?`,itemId,lot,expiry,signature),...validateUnits(op.id,units)];
+   const batch=[unchanged(op.id,itemId,lot,expiry,signature,count),...validateUnits(op.id,units)];
    for(const unit of units)batch.push(remember(op.id,unit,'DISPOSED'),query("UPDATE stock_units SET status='DISPOSED',used_at=?,used_by=?,note=?,last_operation=? WHERE barcode=?",timestamp(),user.username,why,op.id,unit.barcode));
    batch.push(...packageUpdates(units.map(u=>u.parent_barcode)),movement(op.id,'DISPOSE',item,lot,qty,why,units.map(u=>u.barcode)));
    return commit(op,body,batch,{item_id:itemId,item_name:item.reagent_name,lot,expiry_date:expiry,quantity:qty,unit:item.sub_unit||item.main_unit,remaining_sub:count-qty},{itemId,reason:why});
@@ -197,12 +206,28 @@ export function stockWorkflow(env,user,helpers){
    return commit(op,body,batch,{barcode:target.barcode,parent_barcode:target.is_package?'':target.parent_barcode||'',consumed:qty,remaining_sub:remaining,item_name:target.reagent_name,lot:target.lot,unit:target.sub_unit,kind},{itemId:target.item_id,reason:why});
   },
   async reverse(body,id){
-   admin();const op=await begin(body,'REVERSAL');if(op.replay)return op.replay;const why=reason(body.reason);
+   admin();const op=await begin(body,'REVERSAL',{reversed_operation:id});if(op.replay)return op.replay;
+   const why=reason(body.reason);
    const original=await query('SELECT * FROM stock_operations WHERE operation_id=?',id).first();
    if(!original||!['RECEIVE','CONSUME','DISPOSE','ADJUSTMENT','VERIFY_SAMPLE'].includes(original.kind))throw fail('รายการนี้ไม่รองรับการกลับรายการ',409);
    if(original.reversed_by)throw fail('กลับรายการนี้แล้ว',409);
-   const entries=(await query('SELECT * FROM stock_operation_units WHERE operation_id=?',id).all()).results;
+   const entries=(await query(`SELECT u.before_json,u.after_status,s.* FROM stock_operation_units u
+    LEFT JOIN stock_units s ON s.barcode=u.barcode WHERE u.operation_id=?`,id).all()).results;
    const batch=[guard(op.id,"EXISTS(SELECT 1 FROM stock_operations WHERE operation_id=? AND reversed_by='')",id)],parents=[];
+   let adjustment;
+   if(original.kind==='ADJUSTMENT'){
+    adjustment=await query("SELECT * FROM stock_counts WHERE operation_id=? AND status='APPROVED'",id).first();
+    if(!adjustment||adjustment.item_id!==original.item_id||Math.abs(adjustment.counted_qty-adjustment.system_qty)!==entries.length)
+     throw fail('ข้อมูลใบตรวจนับหรือ QR ไม่ครบ กรุณาตรวจนับใหม่',409);
+    // A later count can supersede this one even if it touched completely different QR codes.
+    const latest=`NOT EXISTS(
+     SELECT 1 FROM stock_counts c JOIN stock_operations o ON o.operation_id=c.operation_id
+     WHERE c.item_id=? AND c.lot=? AND c.expiry_date=? AND c.status='APPROVED' AND o.reversed_by=''
+     AND o.rowid>(SELECT rowid FROM stock_operations WHERE operation_id=?))`;
+    const args=[adjustment.item_id,adjustment.lot,adjustment.expiry_date,id];
+    if(!await query('SELECT 1 ok WHERE '+latest,...args).first())throw fail('Lot นี้มีผลนับที่ยืนยันภายหลังแล้ว กรุณาตรวจสอบใบล่าสุดหรือนับใหม่',409);
+    batch.push(guard(op.id,latest,...args));
+   }
    if(qualityEnabled(env)&&original.kind==='RECEIVE'){
     if(await query('SELECT 1 ok FROM lot_verifications WHERE shipment_id=?',id).first())throw fail('มีบันทึกทวนสอบแล้ว ไม่สามารถกลับรายการรับเข้า',409);
     batch.push(guard(op.id,'NOT EXISTS(SELECT 1 FROM lot_verifications WHERE shipment_id=?)',id));
@@ -217,45 +242,69 @@ export function stockWorkflow(env,user,helpers){
     if(closed)throw fail('ใบ PR จบกระบวนการแล้ว ไม่สามารถกลับรายการรับของได้',409);
     batch.push(guard(op.id,"NOT EXISTS(SELECT 1 FROM purchase_requisition_items l JOIN purchase_requisitions p ON p.pr_id=l.pr_id WHERE l.line_id=? AND p.status='COMPLETED')",original.pr_line_id));
    }
-   for(const entry of entries){
-    const current=await query('SELECT * FROM stock_units WHERE barcode=?',entry.barcode).first();
-    if(!current||current.last_operation!==id||current.status!==entry.after_status)throw fail('QR นี้มีรายการถัดไปแล้ว ไม่สามารถกลับย้อนหลังได้ ให้ตรวจนับและปรับยอดแทน',409);
+   for(const {before_json,after_status,...current} of entries){
+    if(current.last_operation!==id||current.status!==after_status)throw fail('QR นี้มีรายการถัดไปแล้ว ไม่สามารถกลับย้อนหลังได้ ให้ตรวจนับและปรับยอดแทน',409);
+    if(adjustment && (current.item_id!==adjustment.item_id||current.lot!==adjustment.lot||current.expiry_date!==adjustment.expiry_date))
+     throw fail('ข้อมูล Lot ของ QR เปลี่ยนไปแล้ว กรุณาตรวจนับใหม่',409);
     batch.push(...validateUnits(op.id,[current]));parents.push(current.parent_barcode);
-    const before=entry.before_json?JSON.parse(entry.before_json):null;
+    const before=before_json?JSON.parse(before_json):null;
+    if(adjustment && (adjustment.counted_qty<adjustment.system_qty
+      ? (after_status!=='ADJUSTED_OUT'||before?.status!=='IN_STOCK'||before.barcode!==current.barcode)
+      : (after_status!=='IN_STOCK'||before!==null)))
+     throw fail('ประวัติ QR ไม่ตรงกับผลนับ กรุณาตรวจนับใหม่',409);
     const status=before?before.status:'VOID';
-    batch.push(remember(op.id,current,status),query('UPDATE stock_units SET status=?,used_at=?,used_by=?,note=?,last_operation=? WHERE barcode=?',status,before?.used_at||null,before?.used_by||'',before?.note||why,op.id,entry.barcode));
+    batch.push(remember(op.id,current,status),query('UPDATE stock_units SET status=?,used_at=?,used_by=?,note=?,last_operation=? WHERE barcode=?',status,before?.used_at||null,before?.used_by||'',before?.note??why,op.id,current.barcode));
    }
    batch.push(...packageUpdates(parents),query('UPDATE stock_operations SET reversed_by=? WHERE operation_id=?',op.id,id));
    if(original.pr_line_id){batch.push(query('UPDATE purchase_requisition_items SET received_qty=received_qty-? WHERE line_id=?',original.pr_quantity,original.pr_line_id));batch.push(query(`UPDATE purchase_requisitions SET status=${receiptStageSql},updated_at=? WHERE pr_id=(SELECT pr_id FROM purchase_requisition_items WHERE line_id=?) AND EXISTS(SELECT 1 FROM pr_purchase_orders po WHERE po.pr_id=purchase_requisitions.pr_id)`,timestamp(),original.pr_line_id));}
    const item=await query('SELECT * FROM items WHERE item_id=?',original.item_id).first();
-   if(item)batch.push(movement(op.id,'REVERSAL_'+original.kind,item,'',entries.length,why,entries.map(e=>e.barcode)));
+   if(item)batch.push(movement(op.id,'REVERSAL_'+original.kind,item,adjustment?.lot||'',adjustment?adjustment.system_qty-adjustment.counted_qty:entries.length,why,entries.map(e=>e.barcode)));
    return commit(op,body,batch,{reversed_operation:id},{itemId:original.item_id,reason:why,reverses:id});
   },
   async lots(itemId){
    const rows=await query("SELECT lot,expiry_date,COUNT(*) AS quantity FROM stock_units WHERE item_id=? AND status='IN_STOCK' GROUP BY lot,expiry_date ORDER BY expiry_date",itemId).all();return {ok:true,rows:rows.results};
   },
   async counts(){
-   const {results}=await query('SELECT c.*,i.reagent_name,i.sub_unit AS unit,o.reversed_by FROM stock_counts c JOIN items i ON i.item_id=c.item_id LEFT JOIN stock_operations o ON o.operation_id=c.operation_id ORDER BY c.created_at DESC LIMIT 100').all();
-   return {ok:true,rows:user.role==='admin'?results:results.map(({reason,snapshot_signature,...row})=>row)};
+   const {results}=await query(`SELECT c.count_id,c.created_at,c.created_by,c.item_id,c.lot,c.expiry_date,c.system_qty,c.counted_qty,
+    c.reason,c.status,c.approved_by,c.approved_at,c.operation_id,i.reagent_name,COALESCE(NULLIF(i.sub_unit,''),i.main_unit) AS unit,
+    o.reversed_by,undo.username AS undone_by,undo.created_at AS undone_at,undo.reason AS undo_reason
+    FROM stock_counts c JOIN items i ON i.item_id=c.item_id
+    LEFT JOIN stock_operations o ON o.operation_id=c.operation_id
+    LEFT JOIN stock_operations undo ON undo.operation_id=CASE WHEN c.status='CANCELLED' THEN c.operation_id ELSE o.reversed_by END
+    ORDER BY c.created_at DESC,c.rowid DESC LIMIT 100`).all();
+   return {ok:true,rows:user.role==='admin'?results:results.map(({reason,undo_reason,...row})=>row)};
   },
   async createCount(body){
    const op=await begin(body,'COUNT_DRAFT');if(op.replay)return op.replay;
    const item=await activeItem(body.item_id),lot=String(body.lot||'').trim(),expiry=date(body.expiry_date),qty=integer(body.counted_qty,'ยอดนับจริง',0,1000000000),why=reason(body.reason);
    if(!lot)throw fail('กรุณาระบุ Lot');
-   const signature=await snapshot(item.item_id,lot,expiry),systemQty=Number((await query("SELECT COUNT(*) AS n FROM stock_units WHERE item_id=? AND lot=? AND expiry_date=? AND status='IN_STOCK'",item.item_id,lot,expiry).first()).n),id=uid('COUNT');
+   const {signature,quantity:systemQty}=await snapshot(item.item_id,lot,expiry),id=uid('COUNT');
    return commit(op,body,[query(`INSERT INTO stock_counts(count_id,created_at,created_by,item_id,lot,expiry_date,snapshot_signature,system_qty,counted_qty,reason) VALUES (?,?,?,?,?,?,?,?,?,?)`,id,timestamp(),user.username,item.item_id,lot,expiry,signature,systemQty,qty,why)],{count_id:id,system_qty:systemQty,counted_qty:qty,difference:qty-systemQty},{itemId:item.item_id,reason:why});
   },
+  async cancelCount(body,id){
+   admin();
+   const op=await begin(body,'COUNT_CANCEL',{count_id:id});if(op.replay)return op.replay;
+   const why=reason(body.reason);
+   const count=await query('SELECT item_id,status FROM stock_counts WHERE count_id=?',id).first();
+   if(!count)throw fail('ไม่พบใบตรวจนับ',404);
+   if(count.status!=='PENDING')throw fail('ยกเลิกได้เฉพาะผลนับที่รอยืนยัน กรุณารีเฟรชรายการ',409);
+   return commit(op,body,[
+    guard(op.id,"EXISTS(SELECT 1 FROM stock_counts WHERE count_id=? AND status='PENDING')",id),
+    query("UPDATE stock_counts SET status='CANCELLED',operation_id=? WHERE count_id=? AND status='PENDING'",op.id,id)
+   ],{count_id:id,status:'CANCELLED'},{itemId:count.item_id,countId:id,reason:why});
+  },
   async approveCount(body,id){
-   admin();const op=await begin(body,'ADJUSTMENT');if(op.replay)return op.replay;
+   admin();const op=await begin(body,'ADJUSTMENT',{count_id:id});if(op.replay)return op.replay;
    const count=await query('SELECT * FROM stock_counts WHERE count_id=?',id).first();
-   if(!count||count.status!=='PENDING')throw fail('ใบตรวจนับนี้ยืนยันไปแล้วหรือไม่พบ',409);
+   if(!count||count.status!=='PENDING')throw fail('ไม่พบใบตรวจนับที่รอยืนยัน กรุณารีเฟรชรายการ',409);
    const item=await activeItem(count.item_id),diff=count.counted_qty-count.system_qty;
    if (Math.abs(diff)>2000) throw fail('ผลต่างเกิน 2000 หน่วย กรุณาติดต่อผู้ดูแลก่อนปรับยอด');
-   const batch=[guard(op.id,`EXISTS(SELECT 1 FROM stock_counts WHERE count_id=? AND status='PENDING')`,id),guard(op.id,`(${snapshotSql})=?`,item.item_id,count.lot,count.expiry_date,count.snapshot_signature)];
+   const batch=[guard(op.id,`EXISTS(SELECT 1 FROM stock_counts WHERE count_id=? AND status='PENDING')`,id),unchanged(op.id,item.item_id,count.lot,count.expiry_date,count.snapshot_signature,count.system_qty)];
    let rows=[];
    if(diff>0){rows=newUnits(op,item,integer(diff,'จำนวนเพิ่ม'),count.lot,count.expiry_date,count.reason);for(const row of rows)batch.push(insertUnit(row),remember(op.id,row,'IN_STOCK'));}
    if(diff<0){
     const units=(await query("SELECT * FROM stock_units WHERE item_id=? AND lot=? AND expiry_date=? AND status='IN_STOCK' ORDER BY parent_barcode,barcode LIMIT ?",item.item_id,count.lot,count.expiry_date,-diff).all()).results;
+    if(units.length!==-diff)throw fail('ยอดสต๊อกเปลี่ยนไป กรุณาตรวจนับใหม่',409);
     for(const row of units)batch.push(remember(op.id,row,'ADJUSTED_OUT'),query("UPDATE stock_units SET status='ADJUSTED_OUT',used_at=?,used_by=?,note=?,last_operation=? WHERE barcode=?",timestamp(),user.username,count.reason,op.id,row.barcode));
     batch.push(...packageUpdates(units.map(u=>u.parent_barcode)));
    }

@@ -30,6 +30,52 @@ async function workflowContext(){
  vm.runInContext(source,context);vm.runInContext("state.user={username:'test-user',role:'staff'};refreshAll=async()=>{};toast=()=>{};",context);
  return {context,cache};
 }
+test('stock count actions distinguish cancelling a draft from undoing a confirmed adjustment',async()=>{
+ const {context}=await workflowContext();
+ context.row={status:'PENDING',count_id:'draft',unit:'TEST',system_qty:30,counted_qty:1};
+ const actions=()=>vm.runInContext('countActions(row)',context);
+ const undo=()=>vm.runInContext('countUndoAction(row)',context);
+ assert.equal(actions(),'');
+ assert.equal(undo(),null);
+ vm.runInContext("state.user.role='admin'",context);
+ assert.match(actions(),/data-approve-count/);
+ assert.match(actions(),/ยกเลิกผลนับ/);
+ assert.equal(undo().path,'/api/stock-counts/draft/cancel');
+ assert.match(undo().impact,/ไม่เปลี่ยนสต๊อกหรือ QR/);
+ context.row.status='CANCELLED';
+ assert.equal(undo(),null);
+ assert.match(actions(),/data-recount/);
+ assert.doesNotMatch(actions(),/data-approve-count|data-undo-count/);
+ Object.assign(context.row,{status:'APPROVED',operation_id:'adjustment'});
+ assert.match(actions(),/กลับรายการ/);
+ assert.equal(undo().path,'/api/operations/adjustment/reverse');
+ assert.match(undo().impact,/คืน 29 TEST/);
+ context.row.counted_qty=59;
+ assert.match(undo().impact,/หัก 29 TEST/);
+ context.row.reversed_by='reversal';
+ assert.equal(undo(),null);
+ assert.match(actions(),/data-recount/);
+ assert.doesNotMatch(actions(),/data-approve-count|data-undo-count/);
+});
+test('recount reuses only the product, lot and expiry and focuses the empty quantity',async()=>{
+ const {context}=await workflowContext();
+ const form={item_id:{},lot:{},expiry_date:{},counted_qty:{value:'1',focus(){this.focused=true;}},reason:{value:'old'}};
+ const search={setCustomValidity(){}};
+ context.form=form;context.search=search;
+ await vm.runInContext(`
+  state.items=[{item_id:'it',reagent_name:'TC/TG',sub_unit:'TEST'}];
+  document.querySelector=selector=>selector==='#countForm'?form:search;
+  refreshCountLots=async()=>{};
+  prepareRecount({item_id:'it',lot:'L1',expiry_date:'2030-08-20',counted_qty:1,reason:'old'});
+ `,context);
+ assert.equal(form.item_id.value,'it');
+ assert.equal(form.lot.value,'L1');
+ assert.equal(form.expiry_date.value,'2030-08-20');
+ assert.match(search.value,/TC\/TG/);
+ assert.equal(form.counted_qty.focused,true);
+ assert.equal(form.counted_qty.value,'');
+ assert.equal(form.reason.value,'');
+});
 test('lost stock response is recovered by request ID without submitting a new write',async()=>{
  const {context}=await workflowContext();context.requests=[];
  vm.runInContext(`api=async(path,opts)=>{requests.push({path,opts});if(path==='/api/receive')throw new Error('connection lost after commit');return {found:true,result:{ok:true,operation_id:'confirmed'}};};`,context);

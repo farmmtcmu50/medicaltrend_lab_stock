@@ -291,7 +291,7 @@
         <div class="table-wrap"><table id="operationsTable" class="stack-on-phone"></table></div><button id="moreOperationsBtn" hidden>โหลดรายการก่อนหน้า</button>
       </section>
       <section id="counts" class="tab">
-        <header class="page-head"><div><h2>ตรวจนับและปรับยอดสต๊อก</h2><p>นับเป็นหน่วยที่ใช้ตัดจริง แยกสินค้า Lot และวันหมดอายุ ผู้ดูแลตรวจผลต่างก่อนยืนยัน</p></div><button id="refreshCountsBtn">รีเฟรช</button></header>
+        <header class="page-head"><div><h2>ตรวจนับและปรับยอดสต๊อก</h2><p>นับแยกตามสินค้า Lot และวันหมดอายุ ยอดสต๊อกจะเปลี่ยนเมื่อผู้ดูแลยืนยันผลต่าง</p></div><button id="refreshCountsBtn">รีเฟรช</button></header>
         <form id="countForm" class="panel grid-form">
           <label>ค้นหารายการสินค้า<input id="countItemSearch" list="countItemOptions" placeholder="พิมพ์ชื่อรายการสินค้า" autocomplete="off" required><datalist id="countItemOptions"></datalist><input name="item_id" type="hidden"></label>
           <label>Lot ที่มีในคลัง<select id="countLotSelect"><option value="">ระบุ Lot / วันหมดอายุเอง</option></select></label>
@@ -301,6 +301,24 @@
         </form>
         <div class="table-wrap"><table id="countsTable" class="stack-on-phone"></table></div>
       </section>
+      <dialog id="countUndoDialog" aria-labelledby="countUndoTitle">
+        <form id="countUndoForm" class="stack">
+          <h3 id="countUndoTitle"></h3>
+          <div><strong id="countUndoItem"></strong><p id="countUndoLot" class="muted"></p></div>
+          <dl class="count-preview">
+            <div><dt>ยอดระบบตอนนับ</dt><dd id="countUndoSystem"></dd></div>
+            <div><dt>นับจริง</dt><dd id="countUndoActual"></dd></div>
+            <div><dt>ผลต่างเดิม</dt><dd id="countUndoDelta"></dd></div>
+          </dl>
+          <p id="countUndoImpact"></p>
+          <label>เหตุผลที่แก้ไข<textarea name="reason" required minlength="3" maxlength="500" rows="2" placeholder="เช่น กรอกจำนวนผิด" autofocus></textarea></label>
+          <p id="countUndoError" role="alert" hidden></p>
+          <div class="button-row end">
+            <button type="button" id="countUndoClose">ปิด</button>
+            <button type="submit" class="danger" id="countUndoSubmit"></button>
+          </div>
+        </form>
+      </dialog>
       <section id="consume" class="tab">
         <header class="page-head">
           <div><h2>ตัดสต๊อก</h2><p class="muted">สแกน QR หรือเลือกสินค้าจากคลัง · FEFO</p></div>

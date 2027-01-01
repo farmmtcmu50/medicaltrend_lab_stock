@@ -291,6 +291,7 @@ function menuEntries(query) {
     receive:"รับสินค้า po", quality:"อนุมัติ คุณภาพ", suppliers:"ผู้ขาย",
     "pr-list":"ใบสั่งซื้อ", pr:"ใบขอซื้อ", "pr-archive":"ย้อนหลัง",
     "inventory-report":"stock สต๊อก", "back-orders":"ค้างรับ", "shelf-life":"อายุสินค้า",
+    counts:"กลับรายการนับสต๊อก ยกเลิกผลนับ นับใหม่ ปรับยอด",
     executive:"ผู้บริหาร", items:"นำเข้า xlsx",
   };
   const words = query.toLowerCase().trim().split(/\s+/);
@@ -1558,6 +1559,7 @@ async function receiveStock(e) {
     }
   }
   const res = await stockWrite("/api/receive", body);
+  state.lastLabelOperation = res.operation_id;
   state.lastLabels = res.labels;
   $("#lastLabels").classList.remove("hidden");
   $("#lastLabelsList").innerHTML = res.labels.map((l) => `<span class="chip">${esc(l.code)} ${l.type === "main" ? "(หน่วยหลัก)" : ""}</span>`).join("");
@@ -2065,6 +2067,7 @@ function toast(message, bad = false) {
 
 async function confirmBox(title, html) {
   const dialog = $("#confirmDialog");
+  dialog.returnValue = "";
   $("#confirmTitle").textContent = title;
   $("#confirmBody").innerHTML = html;
   dialog.showModal();
@@ -2125,12 +2128,14 @@ async function recoverPendingStockWrite(retry){
    if(!status.found){toast('ยังไม่พบรายการที่บันทึกสำเร็จ สามารถส่งคำขอเดิมอีกครั้งได้โดยใช้ปุ่มด้านล่าง',true);return;}
    result=status.result;localStorage.removeItem(pendingStockKey());showPendingStockWrite();
   }
-  if(result.labels?.length)showWorkflowLabels(result.labels);
+  clearReversedLabels(result);
+  if(result.labels?.length)showWorkflowLabels(result.labels,result.operation_id);
   if(command.path==='/api/consume')showScanResult(result,{reagent_name:result.item_name});
   await refreshAll();toast('ยืนยันผลสำเร็จ · '+result.operation_id);
  }catch(error){toast(error.message,true);}
 }
-function showWorkflowLabels(labels){
+function showWorkflowLabels(labels,operationId){
+ state.lastLabelOperation=operationId;
  state.lastLabels=labels;
  $('#lastLabels').classList.remove('hidden');
  $('#lastLabelsList').innerHTML=labels.map(l=>`<span class="chip">${esc(l.code)}</span>`).join('');
@@ -2138,7 +2143,7 @@ function showWorkflowLabels(labels){
  const panel=$('#workflowLabels');
  if(panel){panel.hidden=!labels.length;}
 }
-function workflowTypeLabel(kind){return ({RECEIVE:'รับเข้า',CONSUME:'นำไปใช้',VERIFY_SAMPLE:'นำไปทวนสอบ',REVERSAL_VERIFY_SAMPLE:'คืนจากการทวนสอบ',DISPOSE:'ตัดทิ้ง',ADJUSTMENT:'ปรับยอด',COUNT_DRAFT:'บันทึกผลนับ',REVERSAL:'กลับรายการ',LOT_EDIT:'แก้ไขข้อมูล Lot',REVERSAL_RECEIVE:'กลับการรับเข้า',REVERSAL_CONSUME:'คืนจากการใช้',REVERSAL_DISPOSE:'คืนจากการตัดทิ้ง',REVERSAL_ADJUSTMENT:'กลับการปรับยอด'})[kind]||kind;}
+function workflowTypeLabel(kind){return ({RECEIVE:'รับเข้า',CONSUME:'นำไปใช้',VERIFY_SAMPLE:'นำไปทวนสอบ',REVERSAL_VERIFY_SAMPLE:'คืนจากการทวนสอบ',DISPOSE:'ตัดทิ้ง',ADJUSTMENT:'ปรับยอด',COUNT_DRAFT:'บันทึกผลนับ',COUNT_CANCEL:'ยกเลิกผลนับ',REVERSAL:'กลับรายการ',LOT_EDIT:'แก้ไขข้อมูล Lot',REVERSAL_RECEIVE:'กลับการรับเข้า',REVERSAL_CONSUME:'คืนจากการใช้',REVERSAL_DISPOSE:'คืนจากการตัดทิ้ง',REVERSAL_ADJUSTMENT:'กลับการปรับยอด'})[kind]||kind;}
 function showScanResult(result,target){
  const row={barcode:result.barcode,item:result.item_name||target.reagent_name,lot:result.lot||target.lot,quantity:result.consumed,unit:result.unit||target.sub_unit||'',time:Date.now(),kind:result.kind||'CONSUME'};
  if(!workflowUi.recent.some(r=>r.operation_id===result.operation_id))workflowUi.recent.unshift({...row,operation_id:result.operation_id});
@@ -2187,7 +2192,8 @@ async function refreshOperations(append=false){
  $('#moreOperationsBtn').hidden=!res.next_cursor;
  renderTable($('#operationsTable'),[['created_at','เวลา'],['kind','ประเภท'],['reagent_name','สินค้า'],['lot','Lot'],['quantity','จำนวน'],['unit','หน่วย'],['shelf_life_days','Shelf life (วัน)'],['shelf_life_grade','เกรด'],['username','ผู้ทำรายการ'],...(canViewPrices()?[['reason','เหตุผล']]:[]),['operation_id','รหัสรายการ'],['action','การดำเนินการ']],workflowUi.operations,{
   kind:workflowTypeLabel,
-  action:(_,row)=>`<button data-detail-operation="${esc(row.operation_id)}">${row.kind==='RECEIVE'?'การจัดส่ง / QR':'ดู QR'}</button>`+(row.reversed_by?'กลับรายการแล้ว':state.user.role==='admin'&&['RECEIVE','CONSUME','DISPOSE','ADJUSTMENT','VERIFY_SAMPLE'].includes(row.kind)?`<button data-reverse-operation="${esc(row.operation_id)}">กลับรายการ</button>`:''),
+  action:(_,row)=>['COUNT_DRAFT','COUNT_CANCEL'].includes(row.kind) ? '<span class="muted">ไม่ปรับสต๊อก</span>' :
+   `<button data-detail-operation="${esc(row.operation_id)}">${row.kind==='RECEIVE'?'การจัดส่ง / QR':'ดู QR'}</button>`+(row.reversed_by?'กลับรายการแล้ว':state.user.role==='admin'&&['RECEIVE','CONSUME','DISPOSE','ADJUSTMENT','VERIFY_SAMPLE'].includes(row.kind)?`<button data-reverse-operation="${esc(row.operation_id)}">กลับรายการ</button>`:''),
  });
  $$('[data-detail-operation]').forEach(button=>button.addEventListener('click',async()=>{
   try { const result=await api(`/api/operations/${encodeURIComponent(button.dataset.detailOperation)}/units`);$('#operationDetailsRows').innerHTML='';if(result.shipment){const shipment=result.shipment,inspection=shipment.inspection,condition={NOT_RECORDED:'ยังไม่ได้บันทึก',INTACT:'สมบูรณ์',DAMAGED:'ชำรุด',OTHER:'อื่น ๆ'};const summary=document.createElement('p');summary.textContent=`การจัดส่ง ${shipment.shipment_id} · Lot ${shipment.lot} · ${shipment.quantity_sub} ${shipment.unit} · ${result.reversed?'กลับรายการแล้ว · ':''}ยังไม่ประเมินคุณภาพ / ยังไม่ใช่ผลปล่อยใช้ · ใบส่งของ: ${inspection.delivery_reference||'ไม่ระบุ'} · บรรจุภัณฑ์: ${condition[inspection.packaging_condition]||inspection.packaging_condition} · อุณหภูมิ: ${inspection.transport_temperature_c===null?'ไม่ได้วัด':inspection.transport_temperature_c+' °C'}`+(inspection.observation?' · ข้อสังเกต: '+inspection.observation:'');$('#operationDetailsRows').appendChild(summary);}renderTable($('#operationDetailsRows').appendChild(document.createElement('table')),[['barcode','QR'],['after_status','สถานะหลังทำรายการ'],['current_status','สถานะปัจจุบัน']],result.rows);$('#operationDetailsDialog').showModal(); }catch(error){toast(error.message,true);}
@@ -2196,10 +2202,145 @@ async function refreshOperations(append=false){
   const why=prompt('ระบุเหตุผลการกลับรายการ (อย่างน้อย 3 ตัวอักษร)');if(!why)return;
   const row=workflowUi.operations.find(r=>r.operation_id===button.dataset.reverseOperation);
   if(!await confirmBox('ยืนยันกลับรายการ',`${esc(workflowTypeLabel(row.kind))} ${esc(row.reagent_name)} · Lot ${esc(row.lot)} · ${row.quantity} ${esc(row.unit)}<br>เหตุผล: ${esc(why)}<br>ระบบจะเปลี่ยนสถานะ QR และคืน/หักยอดตามรายการเดิม โดยเก็บประวัติไว้ ต้องการดำเนินการหรือไม่?`))return;
-  try{await stockWrite(`/api/operations/${encodeURIComponent(button.dataset.reverseOperation)}/reverse`,{reason:why});await refreshOperations();await refreshStock();['dashboard','reprint','reports','pr','settings'].forEach(tab=>state.stockViewsDirty.add(tab));toast('กลับรายการสำเร็จ');}catch(error){toast(error.message,true);}
+  try{const result=await stockWrite(`/api/operations/${encodeURIComponent(button.dataset.reverseOperation)}/reverse`,{reason:why});await Promise.all([refreshOperations(),refreshAfterReversal(result)]);toast('กลับรายการสำเร็จ');}catch(error){toast(error.message,true);}
  }));
 }
 function countItemLabel(item){return `${item.reagent_name} (${item.sub_unit||item.main_unit}) · ${item.item_id}`;}
+function countActions(row) {
+  const id=esc(row.count_id);
+  if (row.status==='CANCELLED' || row.reversed_by) {
+    return `<button type="button" data-recount="${id}">นับใหม่</button>`;
+  }
+  if (state.user.role!=='admin') return '';
+  if (row.status==='PENDING') {
+    return `<div class="count-actions">
+      <button type="button" data-approve-count="${id}">ตรวจและยืนยัน</button>
+      <button type="button" data-undo-count="${id}" class="warning">ยกเลิกผลนับ</button>
+    </div>`;
+  }
+  if (row.status==='APPROVED' && row.operation_id) {
+    return `<button type="button" data-undo-count="${id}" class="warning">กลับรายการ</button>`;
+  }
+  return '';
+}
+
+function countStatus(value,row) {
+  const [label,tone]=row.reversed_by ? ['กลับรายการแล้ว','INACTIVE']
+    : value==='CANCELLED' ? ['ยกเลิกแล้ว','INACTIVE']
+    : value==='APPROVED' ? ['ยืนยันแล้ว','APPROVED'] : ['รอยืนยัน','PENDING'];
+  const badge=`<span class="badge ${tone}">${label}</span>`+
+    (row.approved_by ? `<small>ยืนยันโดย ${esc(row.approved_by)}</small>` : '');
+  if (!row.undone_by || state.user.role!=='admin') return badge;
+  return badge+`<details><summary>ดูเหตุผล</summary>${esc(row.undo_reason)}<br>${esc(row.undone_by)} · ${esc(formatDateTime(row.undone_at))}</details>`;
+}
+
+function countUndoAction(row) {
+  if (state.user.role!=='admin' || row.reversed_by) return null;
+  if (row.status==='PENDING') return {
+    title:'ยกเลิกผลนับ', path:'/api/stock-counts/'+encodeURIComponent(row.count_id)+'/cancel',
+    impact:'รายการนี้ยังไม่ได้ปรับยอด การยกเลิกจะไม่เปลี่ยนสต๊อกหรือ QR และจะเก็บประวัติเดิมไว้',
+    success:'ยกเลิกผลนับแล้ว ยอดสต๊อกไม่เปลี่ยนแปลง',
+  };
+  if (row.status!=='APPROVED' || !row.operation_id) return null;
+  const delta=row.system_qty-row.counted_qty;
+  const effect=delta>0 ? `คืน ${delta} ${row.unit} เข้าคลังตาม QR เดิม`
+    : delta<0 ? `หัก ${-delta} ${row.unit} ออกจากคลัง และยกเลิก QR ที่เพิ่มจากการนับครั้งนี้`
+    : 'ผลต่างเป็นศูนย์ ยอดสต๊อกจะไม่เปลี่ยนแปลง';
+  return {
+    title:'กลับรายการตรวจนับ', path:'/api/operations/'+encodeURIComponent(row.operation_id)+'/reverse',
+    impact:effect+' หาก QR ที่เกี่ยวข้องมีรายการถัดไป หรือมีผลนับที่ยืนยันใหม่กว่า ระบบจะไม่กลับรายการ',
+    success:'กลับรายการตรวจนับแล้ว',
+  };
+}
+
+function openCountUndo(row) {
+  const action=countUndoAction(row);
+  if (!action) return;
+  const dialog=$('#countUndoDialog'), form=$('#countUndoForm'), error=$('#countUndoError');
+  const submit=$('#countUndoSubmit'), close=$('#countUndoClose');
+  form.reset();
+  error.hidden=true;
+  $('#countUndoTitle').textContent=action.title;
+  $('#countUndoItem').textContent=row.reagent_name+' ('+row.unit+')';
+  $('#countUndoLot').textContent=`Lot ${row.lot} · หมดอายุ ${formatDateOnly(row.expiry_date)} · นับเมื่อ ${formatDateTime(row.created_at)}`;
+  $('#countUndoSystem').textContent=row.system_qty;
+  $('#countUndoActual').textContent=row.counted_qty;
+  $('#countUndoDelta').textContent=row.counted_qty-row.system_qty;
+  $('#countUndoImpact').textContent=action.impact;
+  submit.textContent='ยืนยัน'+action.title;
+  submit.disabled=close.disabled=false;
+  close.onclick=()=>dialog.close();
+  dialog.oncancel=event=>{if(close.disabled)event.preventDefault();};
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    const why=form.reason.value.trim();
+    if (submit.disabled) return;
+    if (why.length<3) {
+      error.textContent='ระบุเหตุผลอย่างน้อย 3 ตัวอักษร';
+      error.hidden=false;
+      form.reason.focus();
+      return;
+    }
+    submit.disabled=close.disabled=true;
+    error.hidden=true;
+    let result;
+    try {
+      result=await stockWrite(action.path,{reason:why});
+    } catch (e) {
+      close.disabled=false;
+      submit.disabled=e.status===409 || !!readPendingStockWrite();
+      error.textContent=e.message;
+      error.hidden=false;
+      if(e.status===409) refreshCounts().catch(err=>toast(err.message,true));
+      return;
+    }
+    dialog.close();
+    const countForm=$('#countForm');
+    if (countForm.item_id.value===row.item_id && countForm.lot.value===row.lot && countForm.expiry_date.value===row.expiry_date &&
+        countForm.counted_qty.value===String(row.counted_qty) && countForm.reason.value.trim()===row.reason) {
+      countForm.counted_qty.value='';
+      countForm.reason.value='';
+    }
+    try {
+      await Promise.all([refreshCounts(), result.reversed_operation && refreshAfterReversal(result)]);
+      toast(action.success+' · กดนับใหม่เพื่อกรอกยอดที่ถูกต้อง');
+    } catch (e) {
+      toast(action.success+' แต่โหลดข้อมูลล่าสุดไม่ได้ กรุณารีเฟรช',true);
+    }
+  };
+  dialog.showModal();
+}
+
+function clearReversedLabels(result) {
+  if (!result.reversed_operation || result.reversed_operation!==state.lastLabelOperation) return;
+  state.lastLabels=[];
+  state.lastLabelOperation=null;
+  $('#workflowLabels').hidden=true;
+  $('#lastLabels').classList.add('hidden');
+  $('#lastLabelsList').innerHTML='';
+}
+
+async function refreshAfterReversal(result) {
+  clearReversedLabels(result);
+  ['dashboard','reprint','reports','pr','settings'].forEach(tab=>state.stockViewsDirty.add(tab));
+  await refreshStock();
+}
+
+async function prepareRecount(row) {
+  const item=state.items.find(i=>i.item_id===row.item_id && Number(i.is_active??1));
+  if(!item)throw new Error('ไม่พบสินค้าที่เปิดใช้งานสำหรับการนับใหม่');
+  const form=$('#countForm'), search=$('#countItemSearch');
+  search.setCustomValidity('');
+  search.value=countItemLabel(item);
+  form.item_id.value=item.item_id;
+  form.lot.value=row.lot;
+  form.expiry_date.value=row.expiry_date;
+  form.counted_qty.value='';
+  form.reason.value='';
+  form.counted_qty.focus();
+  await refreshCountLots();
+}
+
 async function refreshCounts(){
  const form=$('#countForm'),selected=state.items.find(i=>i.item_id===form.item_id.value&&Number(i.is_active??1));
  $('#countItemOptions').innerHTML=state.items.filter(i=>Number(i.is_active??1)).map(item=>`<option value="${esc(countItemLabel(item))}"></option>`).join('');
@@ -2207,14 +2348,25 @@ async function refreshCounts(){
  else $('#countItemSearch').value=countItemLabel(selected);
  await refreshCountLots();
  const res=await api('/api/stock-counts');workflowUi.counts=res.rows;
- renderTable($('#countsTable'),[['created_at','วันที่นับ'],['reagent_name','สินค้า'],['lot','Lot'],['expiry_date','หมดอายุ'],['system_qty','ยอดระบบ ณ ตอนนับ'],['counted_qty','นับจริง'],['difference','ผลต่าง'],['unit','หน่วย'],...(canViewPrices()?[['reason','เหตุผล']]:[]),['status','สถานะ'],['approved_by','ผู้ยืนยัน'],['actions','ยืนยัน']],res.rows.map(row=>({...row,difference:row.counted_qty-row.system_qty})),{
-  status:(value,row)=>row.status==='APPROVED'?`ยืนยันแล้ว${row.reversed_by?' (กลับรายการแล้ว)':''}`:'รอยืนยัน',
-  actions:(_,row)=>state.user.role==='admin'&&row.status==='PENDING'?`<button data-approve-count="${esc(row.count_id)}">ตรวจผลต่าง / ยืนยัน</button>`:'',
+ const columns=[['created_at','วันที่นับ'],['reagent_name','สินค้า'],['lot','Lot / หมดอายุ'],
+  ['system_qty','ยอดเดิม'],['counted_qty','นับจริง'],['difference','ผลต่าง'],['unit','หน่วย'],['status','สถานะ'],['actions','จัดการ']];
+ renderTable($('#countsTable'),columns,res.rows.map(row=>({...row,difference:row.counted_qty-row.system_qty})),{
+  created_at:(value,row)=>`${esc(formatDateTime(value))}<small>นับโดย ${esc(row.created_by)}</small>`,
+  reagent_name:(value,row)=>esc(value)+(canViewPrices() ? `<small>${esc(row.reason)}</small>` : ''),
+  lot:(value,row)=>`${esc(value)}<small>${esc(formatDateOnly(row.expiry_date))}</small>`,
+  status:countStatus,
+  actions:(_,row)=>countActions(row),
  });
+ $$('[data-undo-count]').forEach(button=>button.addEventListener('click',()=>{
+  openCountUndo(res.rows.find(row=>row.count_id===button.dataset.undoCount));
+ }));
+ $$('[data-recount]').forEach(button=>button.addEventListener('click',()=>{
+  prepareRecount(res.rows.find(row=>row.count_id===button.dataset.recount)).catch(error=>toast(error.message,true));
+ }));
  $$('[data-approve-count]').forEach(button=>button.addEventListener('click',async()=>{
   const row=workflowUi.counts.find(r=>r.count_id===button.dataset.approveCount);
-  if(!await confirmBox('ยืนยันผลตรวจนับ',`${esc(row.reagent_name)} Lot ${esc(row.lot)}: ยอดระบบ ${row.system_qty} → นับจริง ${row.counted_qty} ${esc(row.unit)} (ผลต่าง ${row.counted_qty-row.system_qty})<br>เหตุผล: ${esc(row.reason)}<br>หากยอดเคลื่อนไประหว่างนับ ระบบจะให้ตรวจนับใหม่`))return;
-  try{const result=await stockWrite(`/api/stock-counts/${encodeURIComponent(row.count_id)}/approve`,{});if(result.labels?.length){showWorkflowLabels(result.labels);if(await confirmBox('พิมพ์ QR สำหรับยอดที่เพิ่ม','ต้องการพิมพ์ QR สำหรับสินค้าที่ตรวจพบเพิ่มหรือไม่?'))await printLabels(result.labels);}await refreshCounts();await refreshStock();['dashboard','reprint','reports','pr','settings'].forEach(tab=>state.stockViewsDirty.add(tab));toast('ยืนยันผลนับแล้ว');}catch(error){toast(error.message,true);}
+  if(!await confirmBox('ยืนยันผลตรวจนับ',`${esc(row.reagent_name)} · Lot ${esc(row.lot)} · หมดอายุ ${esc(formatDateOnly(row.expiry_date))}<br>ยอดระบบ ${row.system_qty} → นับจริง ${row.counted_qty} ${esc(row.unit)} (ผลต่าง ${row.counted_qty-row.system_qty})<br>เหตุผล ${esc(row.reason)}<br>หากยอดเคลื่อนไประหว่างนับ ระบบจะให้ตรวจนับใหม่`))return;
+  try{const result=await stockWrite(`/api/stock-counts/${encodeURIComponent(row.count_id)}/approve`,{});if(result.labels?.length){showWorkflowLabels(result.labels,result.operation_id);if(await confirmBox('พิมพ์ QR สำหรับยอดที่เพิ่ม','ต้องการพิมพ์ QR สำหรับสินค้าที่ตรวจพบเพิ่มหรือไม่?'))await printLabels(result.labels);}await refreshCounts();await refreshStock();['dashboard','reprint','reports','pr','settings'].forEach(tab=>state.stockViewsDirty.add(tab));toast('ยืนยันผลนับแล้ว');}catch(error){toast(error.message,true);}
  }));
 }
 async function refreshCountLots(){
@@ -2224,6 +2376,9 @@ async function refreshCountLots(){
  const result=await api(`/api/stock-counts/lots?item_id=${encodeURIComponent(itemId)}`);
  if($('#countForm').item_id.value!==itemId)return;
  $('#countLotSelect').innerHTML='<option value="">ระบุ Lot / วันหมดอายุเอง</option>'+result.rows.map((row,index)=>`<option value="${index}" data-lot="${esc(row.lot)}" data-expiry="${esc(row.expiry_date)}">${esc(row.lot)} · ${esc(row.expiry_date)} · ${row.quantity} ${esc(item?.sub_unit||'')}</option>`).join('');
+ const form=$('#countForm');
+ const option=[...$('#countLotSelect').options].find(o=>o.dataset.lot===form.lot.value && o.dataset.expiry===form.expiry_date.value);
+ if(option)$('#countLotSelect').value=option.value;
 }
 function receiptMatches(itemId) {
  const item = state.items.find(row=>row.item_id===itemId);
@@ -2596,9 +2751,12 @@ async function openItemLots(itemId){
  });
  $$('[data-lot-units]').forEach(button=>button.addEventListener('click',async()=>{try{state.managedLot=res.rows[Number(button.dataset.lotUnits)];await loadLotUnits();$('#lotUnitsDialog').showModal();}catch(e){toast(e.message,true);}}));
  $$('[data-lot-edit]').forEach(button=>button.addEventListener('click',()=>{const row=res.rows[Number(button.dataset.lotEdit)];state.managedLot=row;const form=$('#editLotForm');form.reset();form.new_lot.value=row.lot;form.new_expiry_date.value=row.expiry_date;$('#editLotDialog').showModal();}));
- $$('[data-lot-count]').forEach(button=>button.addEventListener('click',async()=>{try{const row=res.rows[Number(button.dataset.lotCount)];$('#itemLotsDialog').close();switchTab('counts');await refreshCounts();const form=$('#countForm');form.item_id.value=itemId;$('#countItemSearch').value=countItemLabel(res.item); // Use the full item below when available.
- const item=state.items.find(i=>i.item_id===itemId);if(item)$('#countItemSearch').value=countItemLabel(item);
- await refreshCountLots();const option=[...$('#countLotSelect').options].find(o=>o.dataset.lot===row.lot&&o.dataset.expiry===row.expiry_date);if(option)$('#countLotSelect').value=option.value;form.lot.value=row.lot;form.expiry_date.value=row.expiry_date;form.counted_qty.value='';form.reason.value='';form.counted_qty.focus();}catch(e){toast(e.message,true);}}));
+ $$('[data-lot-count]').forEach(button=>button.addEventListener('click',async()=>{
+  const row=res.rows[Number(button.dataset.lotCount)];
+  $('#itemLotsDialog').close();
+  switchTab('counts');
+  try{await prepareRecount({...row,item_id:itemId});}catch(error){toast(error.message,true);}
+ }));
  if(!$('#itemLotsDialog').open)$('#itemLotsDialog').showModal();
 }
 async function loadLotUnits(append=false){
